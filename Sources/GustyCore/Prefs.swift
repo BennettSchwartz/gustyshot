@@ -8,6 +8,29 @@ public enum QuickAccessSide: String, CaseIterable, Codable, Sendable, Identifiab
     public var displayName: String { self == .left ? "Left" : "Right" }
 }
 
+/// Diameter of the camera bubble shown while recording.
+public enum CameraBubbleSize: String, CaseIterable, Codable, Sendable, Identifiable {
+    case small
+    case medium
+    case large
+    public var id: String { rawValue }
+    public var displayName: String {
+        switch self {
+        case .small: "Small"
+        case .medium: "Medium"
+        case .large: "Large"
+        }
+    }
+    /// Diameter in points.
+    public var diameter: CGFloat {
+        switch self {
+        case .small: 120
+        case .medium: 180
+        case .large: 260
+        }
+    }
+}
+
 public extension Notification.Name {
     /// Posted (on the main thread) after any global shortcut binding changes.
     static let gustyHotkeysDidChange = Notification.Name("GustyHotkeysDidChange")
@@ -47,6 +70,9 @@ public enum Prefs {
         public static let recordShowClicks = "recordShowClicks"
         public static let recordMicrophone = "recordMicrophone"
         public static let recordSystemAudio = "recordSystemAudio"
+        public static let recordCamera = "recordCamera"
+        public static let recordCameraDevice = "recordCameraDevice"
+        public static let recordCameraSize = "recordCameraSize"
 
         public static let historyEnabled = "historyEnabled"
         public static let historyRetentionDays = "historyRetentionDays"
@@ -83,6 +109,8 @@ public enum Prefs {
             Key.recordShowClicks: true,
             Key.recordMicrophone: false,
             Key.recordSystemAudio: false,
+            Key.recordCamera: false,
+            Key.recordCameraSize: CameraBubbleSize.medium.rawValue,
             Key.historyEnabled: true,
             Key.historyRetentionDays: 30,
             Key.hasCompletedOnboarding: false,
@@ -209,6 +237,23 @@ public enum Prefs {
     public static var recordSystemAudio: Bool {
         get { d.bool(forKey: Key.recordSystemAudio) }
         set { d.set(newValue, forKey: Key.recordSystemAudio) }
+    }
+
+    /// Show a live camera bubble on screen while recording, so the camera ends up in the video.
+    public static var recordCamera: Bool {
+        get { d.bool(forKey: Key.recordCamera) }
+        set { d.set(newValue, forKey: Key.recordCamera) }
+    }
+
+    /// `AVCaptureDevice.uniqueID` of the camera to show; nil means the system default camera.
+    public static var recordCameraDevice: String? {
+        get { d.string(forKey: Key.recordCameraDevice).flatMap { $0.isEmpty ? nil : $0 } }
+        set { d.set(newValue, forKey: Key.recordCameraDevice) }
+    }
+
+    public static var recordCameraSize: CameraBubbleSize {
+        get { CameraBubbleSize(rawValue: d.string(forKey: Key.recordCameraSize) ?? "") ?? .medium }
+        set { d.set(newValue.rawValue, forKey: Key.recordCameraSize) }
     }
 
     // MARK: History
