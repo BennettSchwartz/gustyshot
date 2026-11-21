@@ -3,11 +3,16 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     case general
     case capture
     case shortcuts
-    case recording
     case privacy
     case about
 
     public var id: String { rawValue }
+
+    /// The tab saved as `rawValue` (the last one shown), or General when nothing was saved or the saved
+    /// tab no longer exists (such as the Recording tab of earlier versions).
+    static func restored(_ rawValue: String?) -> SettingsTab {
+        rawValue.flatMap(SettingsTab.init(rawValue:)) ?? .general
+    }
 
     /// Toolbar label and window title (Title Case, per the HIG).
     public var title: String {
@@ -15,7 +20,6 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
         case .general: "General"
         case .capture: "Capture"
         case .shortcuts: "Shortcuts"
-        case .recording: "Recording"
         case .privacy: "Privacy"
         case .about: "About"
         }
@@ -27,7 +31,6 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
         case .general: "gearshape"
         case .capture: "camera.viewfinder"
         case .shortcuts: "command"
-        case .recording: "record.circle"
         case .privacy: "hand.raised"
         case .about: "info.circle"
         }

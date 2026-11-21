@@ -78,6 +78,12 @@ struct PrivacySettingsView: View {
             } label: {
                 Text("Camera")
             }
+
+            LabeledContent {
+                StatusLabel(text: "Never requested", tone: .good)
+            } label: {
+                Text("Accessibility & Input Monitoring")
+            }
         } header: {
             Text("Permissions")
         }

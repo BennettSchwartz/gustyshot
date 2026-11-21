@@ -74,7 +74,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         case .general: AnyView(GeneralSettingsView())
         case .capture: AnyView(CaptureSettingsView())
         case .shortcuts: AnyView(ShortcutsSettingsView(hotkeys: HotkeyCenter.shared))
-        case .recording: AnyView(RecordingSettingsView())
         case .privacy: AnyView(PrivacySettingsView(history: HistoryStore.shared, screenAccess: screenAccess))
         case .about: AnyView(AboutSettingsView())
         }
@@ -86,7 +85,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         guard let window else { return }
         tabController.transitionOptions = Motion.reduced ? [] : [.crossfade, .allowUserInteraction]
         let wasVisible = window.isVisible
-        let tab = requested ?? (wasVisible ? activePane?.tab : nil) ?? Self.storedLastTab ?? .general
+        let tab = requested ?? (wasVisible ? activePane?.tab : nil) ?? Self.storedLastTab
         select(tab)
 
         if !wasVisible {
@@ -135,8 +134,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         UserDefaults.standard.set(tab.rawValue, forKey: Self.lastTabKey)
     }
 
-    private static var storedLastTab: SettingsTab? {
-        UserDefaults.standard.string(forKey: lastTabKey).flatMap(SettingsTab.init(rawValue:))
+    /// The last tab shown, or General (also when it was a tab that no longer exists).
+    private static var storedLastTab: SettingsTab {
+        SettingsTab.restored(UserDefaults.standard.string(forKey: lastTabKey))
     }
 
     // MARK: Sizing

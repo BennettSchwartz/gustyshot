@@ -168,6 +168,16 @@ enum CaptureToolbarLogic {
         return nil
     }
 
+    /// The screen whose refresh rate limits a recording's frame rate: the one the recording would
+    /// cover, else the toolbar's `target` (such as in the screenshot modes).
+    static func frameRateScreen(mode: CaptureToolbarMode, selection: (rect: CGRect, screenIndex: Int)?, target: Int,
+                                screenFrames: [CGRect]) -> Int {
+        guard mode.isRecording else { return target }
+        let action = action(mode: mode, selection: selection, target: target, screenFrames: screenFrames, hovered: nil)
+        if case let .record(_, index)? = action { return index }
+        return target
+    }
+
     /// The record mode the toolbar opens in: the one stored, else Record Area.
     static func recordMode(stored: String?) -> CaptureToolbarMode {
         guard let mode = stored.flatMap(CaptureToolbarMode.init(rawValue:)), mode.isRecording else { return .recordArea }
@@ -222,6 +232,22 @@ enum CaptureToolbarLayout {
         let y = min(max(centre.y - size.height / 2, bounds.minY + margin), maxY)
         return CGPoint(x: x.rounded(), y: y.rounded())
     }
+
+    /// Gap between the Options button and its menu.
+    static let menuGap: CGFloat = 6
+
+    /// Where the Options menu's top-left corner goes, in the toolbar view's coordinates: above the
+    /// button (the toolbar sits at the bottom of the screen), aligned with its leading edge.
+    ///
+    /// - Parameters:
+    ///   - button: the button's frame measured from the toolbar view's top-left corner.
+    ///   - viewHeight: the toolbar view's height.
+    ///   - flipped: whether the toolbar view's y axis points down.
+    static func optionsMenuOrigin(button: CGRect, menuHeight: CGFloat, viewHeight: CGFloat, flipped: Bool) -> CGPoint {
+        let top: CGFloat = button.minY - menuGap - menuHeight
+        let y: CGFloat = flipped ? top : viewHeight - top
+        return CGPoint(x: button.minX, y: y)
+    }
 }
 
 // MARK: - Memory
@@ -271,45 +297,35 @@ struct CaptureToolbarMemory {
 
 // MARK: - Model
 
-/// State of the toolbar's controls. Settings write through to `Prefs` (and the toolbar's memory) as
-/// they change; the session handles everything else through the callbacks.
+/// State of the toolbar's controls. The microphone writes through to `Prefs` as it changes; the
+/// session handles everything else through the callbacks. The Options menu reads and writes its
+/// settings when it opens (`CaptureToolbarOptions`).
 @MainActor
 final class CaptureToolbarModel: ObservableObject {
     @Published var mode: CaptureToolbarMode
     @Published var canConfirm = false
     @Published var microphone: Bool {
-        didSet { Prefs.recordMicrophone = microphone }
+        didSet { if microphone != oldValue { Prefs.recordMicrophone = microphone } }
     }
     /// Changed through `onCameraChange`, which also shows or hides the camera preview.
     @Published var camera: Bool
-    @Published var timer: CaptureToolbarTimer {
-        didSet { memory.timer = timer }
-    }
-    @Published var systemAudio: Bool {
-        didSet { Prefs.recordSystemAudio = systemAudio }
-    }
-    @Published var showPointer: Bool {
-        didSet { Prefs.recordShowCursor = showPointer }
-    }
-    @Published var highlightClicks: Bool {
-        didSet { Prefs.recordShowClicks = highlightClicks }
-    }
+    /// A microphone is connected. Without one the microphone toggle is unavailable.
+    @Published var hasMicrophone = true
+    /// A camera is connected. Without one the camera toggle is unavailable.
+    @Published var hasCamera = true
+
+    /// The Options button's frame, measured from the toolbar view's top-left corner.
+    var optionsButtonFrame: CGRect = .zero
 
     var onClose: () -> Void = {}
     var onConfirm: () -> Void = {}
     var onSelectMode: (CaptureToolbarMode) -> Void = { _ in }
     var onCameraChange: (Bool) -> Void = { _ in }
+    var onShowOptions: () -> Void = {}
 
-    private let memory: CaptureToolbarMemory
-
-    init(mode: CaptureToolbarMode, memory: CaptureToolbarMemory) {
+    init(mode: CaptureToolbarMode) {
         self.mode = mode
-        self.memory = memory
         microphone = Prefs.recordMicrophone
         camera = Prefs.recordCamera
-        timer = memory.timer
-        systemAudio = Prefs.recordSystemAudio
-        showPointer = Prefs.recordShowCursor
-        highlightClicks = Prefs.recordShowClicks
     }
 }

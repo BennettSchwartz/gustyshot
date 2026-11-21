@@ -5,13 +5,30 @@ import GustyCore
 
 @Suite struct SettingsTabTests {
     @Test func tabsAreInToolbarOrder() {
-        let expected: [SettingsTab] = [.general, .capture, .shortcuts, .recording, .privacy, .about]
+        let expected: [SettingsTab] = [.general, .capture, .shortcuts, .privacy, .about]
         #expect(SettingsTab.allCases == expected)
     }
 
     @Test func metadataMatchesTheDesign() {
-        #expect(SettingsTab.allCases.map(\.title) == ["General", "Capture", "Shortcuts", "Recording", "Privacy", "About"])
-        #expect(SettingsTab.allCases.map(\.symbolName) == ["gearshape", "camera.viewfinder", "command", "record.circle", "hand.raised", "info.circle"])
+        #expect(SettingsTab.allCases.map(\.title) == ["General", "Capture", "Shortcuts", "Privacy", "About"])
+        #expect(SettingsTab.allCases.map(\.symbolName) == ["gearshape", "camera.viewfinder", "command", "hand.raised", "info.circle"])
+    }
+
+    /// Recording options live in the capture toolbar, so there's no Recording tab.
+    @Test func noRecordingTab() {
+        #expect(SettingsTab(rawValue: "recording") == nil)
+        #expect(!SettingsTab.allCases.map(\.title).contains("Recording"))
+    }
+
+    @Test func savedTabFallsBackToGeneral() {
+        #expect(SettingsTab.restored("recording") == .general)
+        #expect(SettingsTab.restored(nil) == .general)
+        #expect(SettingsTab.restored("") == .general)
+        #expect(SettingsTab.restored("Privacy") == .general)
+        #expect(SettingsTab.restored("privacy") == .privacy)
+        for tab in SettingsTab.allCases {
+            #expect(SettingsTab.restored(tab.rawValue) == tab)
+        }
     }
 
     @Test func identifiersAreUniqueAndRoundTrip() {
@@ -73,7 +90,7 @@ import GustyCore
     @Test func optionsKeepTheStoredValueVisible() {
         #expect(SettingsFormat.options([3, 5, 10], including: 5) == [3, 5, 10])
         #expect(SettingsFormat.options([3, 5, 10], including: 7) == [3, 5, 7, 10])
-        #expect(SettingsFormat.options([24, 30, 60], including: 15) == [15, 24, 30, 60])
+        #expect(SettingsFormat.options([3, 5, 10], including: 1) == [1, 3, 5, 10])
     }
 
     @Test func retentionKeepsForeverLast() {
@@ -90,7 +107,6 @@ import GustyCore
         #expect(SettingsFormat.seconds(10, spoken: true) == "10 seconds")
         #expect(SettingsFormat.seconds(1, spoken: true) == "1 second")
         #expect(SettingsFormat.percent(0.9) == "90%")
-        #expect(SettingsFormat.framesPerSecond(60) == "60 fps")
         #expect(SettingsFormat.captureCount(0) == "No captures")
         #expect(SettingsFormat.captureCount(1) == "1 capture")
         #expect(SettingsFormat.captureCount(12) == "12 captures")
@@ -99,7 +115,6 @@ import GustyCore
     @Test func pickerChoicesAndRanges() {
         #expect(SettingsFormat.autoCloseRange == 5...60)
         #expect(SettingsFormat.selfTimerChoices == [3, 5, 10])
-        #expect(SettingsFormat.frameRateChoices == [24, 30, 60])
         #expect(SettingsFormat.retentionChoices == [7, 30, 90, 0])
         for format in ImageFormat.allCases { #expect(!SettingsFormat.formatDescription(format).isEmpty) }
     }

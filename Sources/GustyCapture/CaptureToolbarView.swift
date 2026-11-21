@@ -13,21 +13,27 @@ struct CaptureToolbarView: View {
                 closeButton
                 modePicker
                 if model.mode.isRecording {
-                    toggleButton("Microphone", isOn: model.microphone, on: "mic.fill", off: "mic.slash") {
+                    toggleButton("Microphone", isOn: model.microphone, isAvailable: model.hasMicrophone,
+                                 unavailableHelp: "No microphone", on: "mic.fill", off: "mic.slash") {
                         model.microphone.toggle()
                     }
-                    toggleButton("Camera", isOn: model.camera, on: "video.fill", off: "video.slash") {
+                    toggleButton("Camera", isOn: model.camera, isAvailable: model.hasCamera,
+                                 unavailableHelp: "No camera", on: "video.fill", off: "video.slash") {
                         model.onCameraChange(!model.camera)
                     }
                 }
-                optionsMenu
+                optionsButton
                 primaryButton
             }
         }
         .controlSize(.large)
         .padding(CaptureToolbarLayout.outerPadding)
         .fixedSize()
+        .coordinateSpace(.named(CaptureToolbarView.coordinateSpace))
     }
+
+    /// The toolbar view's own coordinate space (its top-left corner is the origin).
+    nonisolated static let coordinateSpace = "captureToolbar"
 
     // MARK: Controls
 
@@ -78,51 +84,42 @@ struct CaptureToolbarView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private func toggleButton(_ title: String, isOn: Bool, on: String, off: String,
-                              action: @escaping () -> Void) -> some View {
+    /// A device toggle. Without any such device it's unavailable, and its tooltip says why.
+    private func toggleButton(_ title: String, isOn: Bool, isAvailable: Bool, unavailableHelp: String,
+                              on: String, off: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: isOn ? on : off)
                 .frame(width: CaptureToolbarView.iconSize, height: CaptureToolbarView.iconSize)
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
-        .help(title)
+        .disabled(!isAvailable)
+        .help(isAvailable ? title : unavailableHelp)
         .accessibilityLabel(title)
         .accessibilityValue(isOn ? "On" : "Off")
         .accessibilityAddTraits(.isToggle)
     }
 
-    private var optionsMenu: some View {
-        Menu {
-            Section("Timer") {
-                ForEach(CaptureToolbarTimer.allCases, id: \.self) { choice in
-                    Toggle(choice.title, isOn: timerBinding(choice))
-                }
-            }
-            if model.mode.isRecording {
-                Section("Recording") {
-                    Toggle("System Audio", isOn: $model.systemAudio)
-                    Toggle("Show Pointer", isOn: $model.showPointer)
-                    Toggle("Highlight Clicks", isOn: $model.highlightClicks)
-                }
-            }
+    /// Opens the Options menu (a standard `NSMenu` the session builds as it opens, so its device lists
+    /// are current).
+    private var optionsButton: some View {
+        Button {
+            model.onShowOptions()
         } label: {
-            Text("Options")
-        }
-        .menuStyle(.button)
-        .menuIndicator(.visible)
-        .buttonStyle(.glass)
-        .fixedSize()
-    }
-
-    /// A checkmark item per timer choice; choosing the checked one again keeps it.
-    private func timerBinding(_ choice: CaptureToolbarTimer) -> Binding<Bool> {
-        Binding(
-            get: { model.timer == choice },
-            set: { isOn in
-                if isOn { model.timer = choice }
+            HStack(spacing: 4) {
+                Text("Options")
+                Image(systemName: "chevron.down")
+                    .imageScale(.small)
+                    .fontWeight(.semibold)
             }
-        )
+        }
+        .buttonStyle(.glass)
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named(CaptureToolbarView.coordinateSpace))
+        } action: { frame in
+            model.optionsButtonFrame = frame
+        }
+        .accessibilityLabel("Options")
     }
 
     private var primaryButton: some View {
@@ -146,7 +143,8 @@ struct CaptureToolbarView: View {
     static let iconSize: CGFloat = 18
 
     /// Every SF Symbol the toolbar shows (checked by the tests).
-    nonisolated static let symbolNames: [String] = ["xmark", "mic.fill", "mic.slash", "video.fill", "video.slash", "record.circle"]
+    nonisolated static let symbolNames: [String] = ["xmark", "mic.fill", "mic.slash", "video.fill", "video.slash",
+                                                    "chevron.down", "record.circle"]
         + CaptureToolbarMode.allCases.map(\.symbolName)
 }
 

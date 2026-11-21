@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import GustyCore
 
 // MARK: - View
@@ -145,6 +146,11 @@ final class CaptureToolbarSession: OverlayEventHandler {
     /// The area was drawn, moved or resized during this session.
     private var areaChanged = false
     private var cameraShown = false
+    /// Connected devices, refreshed as devices come and go and whenever Options opens.
+    private var microphones: [CaptureDeviceChoice] = []
+    private var cameras: [CaptureDeviceChoice] = []
+    /// The Options menu while it's open.
+    private var optionsMenu: NSMenu?
 
     init(screens: [NSScreen], memory: CaptureToolbarMemory = CaptureToolbarMemory()) {
         self.screens = screens
@@ -152,8 +158,7 @@ final class CaptureToolbarSession: OverlayEventHandler {
         self.memory = memory
         let pointer = NSEvent.mouseLocation
         editor = SelectionEditor(frames: frames, pointer: pointer)
-        let mode = memory.recordMode
-        model = CaptureToolbarModel(mode: mode, memory: memory)
+        model = CaptureToolbarModel(mode: memory.recordMode)
         // The toolbar starts on the screen under the pointer; the area may be on another screen.
         target = CaptureToolbarLogic.screenIndex(containing: pointer, in: frames)
         if let initial = CaptureToolbarLogic.initialArea(remembered: memory.area, screenFrames: frames, pointer: pointer) {
@@ -187,6 +192,7 @@ final class CaptureToolbarSession: OverlayEventHandler {
         model.onConfirm = { [weak self] in self?.confirm() }
         model.onSelectMode = { [weak self] mode in self?.select(mode) }
         model.onCameraChange = { [weak self] isOn in self?.setCamera(isOn) }
+        model.onShowOptions = { [weak self] in self?.scheduleOptions() }
         let toolbar = CaptureToolbarHostingView(rootView: CaptureToolbarView(model: model))
         toolbar.sizingOptions = [.intrinsicContentSize]
         toolbar.onSizeChange = { [weak self] in self?.schedulePlacement() }
@@ -212,6 +218,10 @@ final class CaptureToolbarSession: OverlayEventHandler {
         observe()
         render()
         announceForAccessibility(spokenStatus())
+        // Listing devices can take a moment the first time: after the overlay is up.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.refreshDevices() }
+        }
     }
 
     private func observe() {
@@ -222,10 +232,15 @@ final class CaptureToolbarSession: OverlayEventHandler {
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.becameActive = true }
         })
-        // The camera bubble's Hide Camera item turns the camera setting off: keep the toggle in step.
+        // The camera bubble's Hide Camera item turns the camera setting off: keep the toggles in step.
         observers.append(center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.cameraSettingDidChange() }
+            MainActor.assumeIsolated { self?.settingsDidChange() }
         })
+        for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.devicesDidChange() }
+            })
+        }
         observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             // The user switched apps (e.g. ⌘-Tab): Return and Esc would now go to that app while the
             // overlay still covers every screen, so cancel and leave focus where they put it.
@@ -264,6 +279,9 @@ final class CaptureToolbarSession: OverlayEventHandler {
         model.onConfirm = {}
         model.onSelectMode = { _ in }
         model.onCameraChange = { _ in }
+        model.onShowOptions = {}
+        optionsMenu?.cancelTrackingWithoutAnimation()
+        optionsMenu = nil
         for overlay in overlays {
             overlay.view.handler = nil
             overlay.window.orderOut(nil)
@@ -284,7 +302,7 @@ final class CaptureToolbarSession: OverlayEventHandler {
             memory.area = selection.rect
         }
         if model.mode.isRecording { memory.recordMode = model.mode }
-        finish(.confirmed(action, timer: model.timer.seconds))
+        finish(.confirmed(action, timer: memory.timer.seconds))
     }
 
     private func cancel() {
@@ -415,16 +433,98 @@ final class CaptureToolbarSession: OverlayEventHandler {
         AppRouter.shared.showCameraPreview(nil)
     }
 
-    /// `Prefs.recordCamera` changed outside the toolbar (the bubble hid itself from its own menu).
-    private func cameraSettingDidChange() {
+    /// A preference changed, possibly outside the toolbar (the bubble hid itself from its own menu).
+    private func settingsDidChange() {
+        guard continuation != nil else { return }
+        let microphone = Prefs.recordMicrophone
+        if microphone != model.microphone { model.microphone = microphone }
         let isOn = Prefs.recordCamera
-        guard continuation != nil, isOn != model.camera else { return }
+        guard isOn != model.camera else { return }
         model.camera = isOn
         if isOn {
             updateCameraPreview()
         } else {
             // The bubble has already gone.
             cameraShown = false
+        }
+    }
+
+    // MARK: Devices
+
+    private func refreshDevices() {
+        guard continuation != nil else { return }
+        microphones = CaptureDevices.microphones()
+        cameras = CaptureDevices.cameras()
+        let hasMicrophone = !microphones.isEmpty
+        let hasCamera = !cameras.isEmpty
+        if model.hasMicrophone != hasMicrophone { model.hasMicrophone = hasMicrophone }
+        if model.hasCamera != hasCamera { model.hasCamera = hasCamera }
+    }
+
+    /// A microphone or camera was connected or disconnected: update the toggles, and the menu if it's open.
+    private func devicesDidChange() {
+        refreshDevices()
+        if let optionsMenu { fillOptions(optionsMenu) }
+    }
+
+    // MARK: Options
+
+    /// Opens Options once the button's action has finished.
+    private func scheduleOptions() {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.showOptions() }
+        }
+    }
+
+    /// Shows the Options menu above its button. It's built as it opens, so the device lists and the
+    /// frame rates for the screen being recorded are current.
+    private func showOptions() {
+        guard continuation != nil, optionsMenu == nil, let toolbar else { return }
+        refreshDevices()
+        let menu = NSMenu(title: "Options")
+        fillOptions(menu)
+        let origin = CaptureToolbarLayout.optionsMenuOrigin(button: model.optionsButtonFrame, menuHeight: menu.size.height,
+                                                            viewHeight: toolbar.bounds.height, flipped: toolbar.isFlipped)
+        optionsMenu = menu
+        menu.popUp(positioning: nil, at: origin, in: toolbar)
+        optionsMenu = nil
+    }
+
+    private func fillOptions(_ menu: NSMenu) {
+        CaptureToolbarOptionsMenu.fill(menu, with: currentOptions().menuEntries) { [weak self] option in
+            self?.choose(option)
+        }
+    }
+
+    private func currentOptions() -> CaptureToolbarOptions {
+        let index = CaptureToolbarLogic.frameRateScreen(mode: model.mode, selection: editor.selection, target: target,
+                                                        screenFrames: frames)
+        let maximumFPS = screens.indices.contains(index) ? screens[index].maximumFramesPerSecond : 60
+        return CaptureToolbarOptions.current(isRecording: model.mode.isRecording, timer: memory.timer,
+                                             screenMaximumFPS: maximumFPS, microphones: microphones, cameras: cameras)
+    }
+
+    private func choose(_ option: CaptureToolbarOption) {
+        guard continuation != nil else { return }
+        switch option {
+        case let .timer(choice):
+            memory.timer = choice
+        case let .frameRate(fps):
+            Prefs.recordFPS = fps
+        case let .microphone(deviceID):
+            Prefs.recordMicrophoneDevice = deviceID
+            model.microphone = true
+        case let .camera(deviceID):
+            Prefs.recordCameraDevice = deviceID
+            setCamera(true)
+        case let .cameraSize(size):
+            Prefs.recordCameraSize = size
+        case let .systemAudio(isOn):
+            Prefs.recordSystemAudio = isOn
+        case let .showPointer(isOn):
+            Prefs.recordShowCursor = isOn
+        case let .highlightClicks(isOn):
+            Prefs.recordShowClicks = isOn
         }
     }
 

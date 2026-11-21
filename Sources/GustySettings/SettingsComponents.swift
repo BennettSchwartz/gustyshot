@@ -10,7 +10,6 @@ import SwiftUI
 /// Deep links into System Settings. Opening a URL with NSWorkspace needs no permission.
 enum SystemSettingsLink {
     static let screenRecording = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
-    static let microphone = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
     static let keyboardShortcuts = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
 
     @MainActor

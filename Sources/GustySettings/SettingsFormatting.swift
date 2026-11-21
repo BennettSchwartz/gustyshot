@@ -56,7 +56,6 @@ enum FileNamePreview {
 /// Small, pure display helpers shared by the settings panes.
 enum SettingsFormat {
     static let selfTimerChoices = [3, 5, 10]
-    static let frameRateChoices = [24, 30, 60]
     /// 0 means "keep forever".
     static let retentionChoices = [7, 30, 90, 0]
     static let autoCloseRange: ClosedRange<Double> = 5...60
@@ -87,8 +86,6 @@ enum SettingsFormat {
         if spoken { return n == 1 ? "1 second" : "\(n) seconds" }
         return "\(n) s"
     }
-
-    static func framesPerSecond(_ fps: Int) -> String { "\(fps) fps" }
 
     static func percent(_ value: Double) -> String { "\(Int((value * 100).rounded()))%" }
 
