@@ -44,12 +44,23 @@ final class QuickAccessCard: NSObject {
     /// can make the clipboard follow the moved file.
     private var recordingClipboardChangeCount: Int?
     private var isSaving = false
+    /// The capture isn't saved yet and saves when the card goes away, unless Copy takes it to the
+    /// clipboard instead (`QuickAccess.show(_:savedURL:savesOnClose:)`).
+    private var savesOnClose: Bool
+    var holdsSave: Bool { savesOnClose }
+
+    /// The unsaved recording this card plays, copies and saves from the temporary folder.
+    var temporaryFileInUse: URL? {
+        guard savedURL == nil, case .recording(let recording) = source else { return nil }
+        return recording.url
+    }
 
     // MARK: Init
 
-    init(capture: Capture, savedURL: URL?, stack: QuickAccess) {
+    init(capture: Capture, savedURL: URL?, savesOnClose: Bool, stack: QuickAccess) {
         source = .capture(capture)
         self.savedURL = savedURL
+        self.savesOnClose = savesOnClose && savedURL == nil
         self.stack = stack
         let thumbSize = QuickAccessMetrics.thumbnailSize(for: capture.pointSize)
         model = QuickAccessCardModel(
@@ -65,9 +76,10 @@ final class QuickAccessCard: NSObject {
         prepareCaptureAssets(capture)
     }
 
-    init(recording: RecordingResult, savedURL: URL?, stack: QuickAccess) {
+    init(recording: RecordingResult, savedURL: URL?, savesOnClose: Bool, stack: QuickAccess) {
         source = .recording(recording)
         self.savedURL = savedURL
+        self.savesOnClose = savesOnClose && savedURL == nil
         self.stack = stack
         let aspectSource = recording.thumbnail.map { CGSize(width: $0.width, height: $0.height) } ?? recording.pixelSize
         let thumbSize = QuickAccessMetrics.thumbnailSize(for: Self.pointSize(forPixels: aspectSource))
@@ -226,10 +238,16 @@ final class QuickAccessCard: NSObject {
         }
     }
 
-    /// Animates the card off toward the edge (or fades it) and closes its panel.
+    /// Animates the card off toward the edge (or fades it) and closes its panel. A capture the card
+    /// was holding back saves now. An unsaved recording on the clipboard stays on disk while the
+    /// clipboard holds it.
     func dismiss(visible: CGRect, side: QuickAccessSide) {
         guard !isClosing else { return }
         isClosing = true
+        if saveIfPending() == nil, savedURL == nil, case .recording(let recording) = source,
+           let changeCount = recordingClipboardChangeCount {
+            stack?.keepWhileOnClipboard(recording.url, changeCount: changeCount)
+        }
         countdownTask?.cancel()
         countdownTask = nil
         let panel = self.panel
@@ -306,7 +324,7 @@ final class QuickAccessCard: NSObject {
     func perform(_ action: CardAction) {
         guard !isClosing else { return }
         switch action {
-        case .copy: copyToClipboard()
+        case .copy: copyAndClose()
         case .save: save()
         case .showInFinder: showInFinder()
         case .annotate: annotate()
@@ -315,6 +333,14 @@ final class QuickAccessCard: NSObject {
         case .play: play()
         case .close: close()
         }
+    }
+
+    /// Copy takes the capture to the clipboard instead of the save folder: the card closes, and the
+    /// save it was holding back never happens. A capture that's saved already stays saved.
+    private func copyAndClose() {
+        savesOnClose = false
+        copyToClipboard()
+        close()
     }
 
     private func copyToClipboard() {
@@ -337,15 +363,35 @@ final class QuickAccessCard: NSObject {
     }
 
     private func save() {
-        guard !isSaving else { return }
+        startSave(announce: true)
+    }
+
+    /// Starts the save the card holds back while it shows, if any.
+    @discardableResult
+    func saveIfPending() -> Task<URL?, Never>? {
+        guard savesOnClose else { return nil }
+        return startSave(announce: false)
+    }
+
+    /// Writes the capture to the save folder (or moves the recording there) in the background. The
+    /// task ends with the saved file, or nil when saving failed. Returns nil when a save is already
+    /// running. `announce`: confirm with a toast (an explicit Save), or save silently (the card
+    /// went away).
+    @discardableResult
+    private func startSave(announce: Bool) -> Task<URL?, Never>? {
+        guard !isSaving else { return nil }
         isSaving = true
+        // This save replaces the one the card was holding back.
+        let wasHolding = savesOnClose
+        savesOnClose = false
         let id = historyID
         let source = self.source
-        // Saving moves a recording out of its temporary folder. If the clipboard still holds it
-        // (copied after capture or from this card), it has to follow the file, or pasting would
-        // offer a file that no longer exists.
+        let stack = self.stack
+        // Saving copies a recording into the save folder and leaves the original, which a drop or
+        // a paste may still read, for the temporary-file sweep. If the clipboard still holds the
+        // original (copied after capture or from this card), it moves to the saved copy.
         let copiedRecording = model.isRecording ? recordingClipboardChangeCount : nil
-        Task { [weak self] in
+        let task = Task { [weak self] () -> URL? in
             defer { self?.isSaving = false }
             do {
                 let url: URL = try await Task.detached(priority: .userInitiated) {
@@ -353,25 +399,42 @@ final class QuickAccessCard: NSObject {
                     case .capture(let capture):
                         return try CaptureExporter.save(capture)
                     case .recording(let recording):
-                        return try CaptureExporter.moveRecordingToSaveFolder(recording.url, date: recording.date)
+                        return try CaptureExporter.copyRecordingToSaveFolder(recording.url, date: recording.date)
                     }
                 }.value
                 if let copiedRecording, let changeCount = FileClipboard.relocate(to: url, ifUnchangedSince: copiedRecording) {
                     self?.recordingClipboardChangeCount = changeCount
                 }
                 HistoryStore.shared.setSavedURL(url, forItemWithID: id)
-                Toast.show(QuickAccessText.savedMessage(for: url), symbol: "checkmark.circle.fill")
-                guard let self else { return }
+                if announce { Toast.show(QuickAccessText.savedMessage(for: url), symbol: "checkmark.circle.fill") }
+                guard let self else { return url }
                 self.savedURL = url
                 self.model.isSaved = true
                 if case .recording(var recording) = self.source {
                     recording.url = url
                     self.source = .recording(recording)
                 }
+                return url
             } catch {
                 Toast.showError(error)
+                guard wasHolding else { return nil }
+                if let self, !self.isClosing {
+                    // Still unsaved: try again when the card goes away.
+                    self.savesOnClose = true
+                } else {
+                    // The card went away: bring it back, so the capture can still be saved, copied
+                    // or dragged out. It doesn't save again on its own, so a folder that keeps
+                    // failing can't bring it back over and over.
+                    switch source {
+                    case .capture(let capture): stack?.show(capture, savedURL: nil)
+                    case .recording(let recording): stack?.show(recording: recording, savedURL: nil)
+                    }
+                }
+                return nil
             }
         }
+        stack?.track(task)
+        return task
     }
 
     private func showInFinder() {
@@ -386,9 +449,15 @@ final class QuickAccessCard: NSObject {
 
     private func annotate() {
         guard let capture, let stack else { return }
+        // The editor's Save overwrites the saved file, so a save the card holds back happens first.
         // The thumbnail comes back when the editor closes (with the edits, if they were saved).
-        stack.handOffToEditor(capture, savedURL: fileURL)
+        let pending = saveIfPending()
+        let savedURL = fileURL
         close()
+        Task {
+            let url = await pending?.value ?? savedURL
+            stack.handOffToEditor(capture, savedURL: url)
+        }
     }
 
     private func pin() {

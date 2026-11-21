@@ -148,8 +148,12 @@ uses that to bring a thumbnail back.
 ```swift
 @MainActor public final class QuickAccess {
     public static let shared: QuickAccess
-    public func show(_ capture: Capture, savedURL: URL?)
-    public func show(recording: RecordingResult, savedURL: URL?)
+    /// savesOnClose: unsaved until the thumbnail goes away; Copy on it skips the save.
+    public func show(_ capture: Capture, savedURL: URL?, savesOnClose: Bool = false)
+    public func show(recording: RecordingResult, savedURL: URL?, savesOnClose: Bool = false)
+    public var hasPendingSaves: Bool
+    public func finishSaving(atMost limit: Duration) async   // before quitting
+    public func temporaryFilesInUse() -> Set<URL>            // the temporary-file sweep skips these
     public func dismissAll()
     public var hasCards: Bool
     @discardableResult public func focusLatest() -> Bool   // keyboard focus without activating the app
@@ -282,7 +286,16 @@ The Settings window reopens on the tab shown last. A saved tab that no longer ex
    it applies `applyingOutputPreferences()`.
 4. Delivery: sound, then save (if enabled), then clipboard (if enabled), then
    `HistoryStore.record`, then Quick Access or the editor (per preferences). Resampling and encoding
-   run off the main actor. Overlapping deliveries publish their results in capture order.
+   run off the main actor. Overlapping deliveries publish their results in capture order. With the
+   thumbnail on and the editor off (`Prefs.savesWhenThumbnailCloses`), the save waits, as it does
+   in macOS. The card saves when it goes away for any reason except Copy, which puts the capture on
+   the clipboard and closes the card unsaved. The card then calls `HistoryStore.setSavedURL`.
+   Marking up saves first, so the editor's Save overwrites that file. Quitting saves what the cards
+   still hold and waits (up to a minute) for saves in progress. A card saves a recording by
+   copying it (`CaptureExporter.copyRecordingToSaveFolder`), so a drop or a paste that has the
+   temporary original keeps working. The temporary-file sweep skips
+   `QuickAccess.temporaryFilesInUse()`: unsaved recordings whose cards show or that the clipboard
+   still holds. A save that fails after its card went away brings the card back.
 5. Capture Text takes an area, runs `TextRecognizer`, puts the text and any barcode payloads on the
    clipboard, and shows a toast.
 6. Capture & Record Options (`HotkeyAction.recordScreen`) opens the capture toolbar
@@ -303,7 +316,8 @@ The Settings window reopens on the tab shown last. A saved tab that no longer ex
    bubble that a newly opened toolbar has shown. When `start` throws, it has already hidden the
    bubble the toolbar left up for it, so the coordinator leaves the bubble alone.
 8. Stopping calls `AppRouter.deliverRecording`, which moves the file to the save folder and records
-   it in history. Quick Access then shows it. Quitting waits (up to a minute) while a recording is
+   it in history. Quick Access then shows it. With the thumbnail on, the move waits until the card
+   goes away, as a screenshot's save does in step 4. Quitting waits (up to a minute) while a recording is
    still finishing or the app is still delivering it.
 
 ## Packaging

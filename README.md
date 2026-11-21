@@ -66,7 +66,8 @@
 
 - **Floating thumbnail.** Click it to mark up the capture or play a recording. Drag it into any app
   to share the file, or flick it toward the screen edge to dismiss it. Hover over it to copy, save,
-  pin or export a GIF. **Show Latest Thumbnail** in the menu brings it within reach of the keyboard
+  pin or export a GIF. With Save as a file on, the capture saves once the thumbnail goes away, as in
+  macOS. Copy puts it on the clipboard and closes the thumbnail without saving it. **Show Latest Thumbnail** in the menu brings it within reach of the keyboard
   and VoiceOver.
 - **Annotation editor.** Draw arrows, lines, rectangles, ellipses, freehand strokes, highlights,
   text and numbered steps. Redact with pixelate or blur, which the editor bakes into the pixels, and

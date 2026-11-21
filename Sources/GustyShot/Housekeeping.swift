@@ -1,11 +1,13 @@
 import AppKit
 import GustyCore
+import GustyQuickAccess
 import GustyRecord
 
 /// Keeps what GustyShot leaves on disk in line with its promises while it runs (a menu bar app
 /// can stay open for weeks): history expires on schedule, and as soon as the retention setting is
 /// shortened; temporary copies (Quick Access drag files, History share copies, unsaved
-/// recordings) are deleted after a couple of hours instead of only at the next launch.
+/// recordings) are deleted after a couple of hours instead of only at the next launch. An unsaved
+/// recording stays while its thumbnail shows or the clipboard holds it.
 @MainActor
 final class Housekeeping {
     static let shared = Housekeeping()
@@ -61,7 +63,9 @@ final class Housekeeping {
         // An unchanging screen produces no frames, so a running recording's file can look old.
         guard !ScreenRecorder.shared.isBusy else { return }
         let lifetime = Self.temporaryFileLifetime
-        Task.detached(priority: .utility) { CaptureExporter.cleanTemporaryFiles(olderThan: lifetime) }
+        // A thumbnail or the clipboard may still need an unsaved recording.
+        let inUse = QuickAccess.shared.temporaryFilesInUse()
+        Task.detached(priority: .utility) { CaptureExporter.cleanTemporaryFiles(olderThan: lifetime, keeping: inUse) }
     }
 
     /// The file the running recording is writing to, if it can be told apart: the newest

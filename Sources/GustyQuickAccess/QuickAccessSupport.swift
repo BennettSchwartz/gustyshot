@@ -28,9 +28,9 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-/// Lets a copied recording follow its file when Quick Access moves it (saving a recording moves
-/// it out of its temporary folder). Works from change counts and types only: it never reads the
-/// clipboard's contents, which could raise the system's paste-privacy alert.
+/// Lets a copied recording follow its file when Quick Access saves it (the clipboard then points at
+/// the saved copy instead of the temporary original). Works from change counts and types only: it
+/// never reads the clipboard's contents, which could raise the system's paste-privacy alert.
 @MainActor
 enum FileClipboard {
     /// The clipboard's change count when it holds file URLs, else nil.

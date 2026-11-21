@@ -252,6 +252,14 @@ public enum Prefs {
         set { d.set(newValue, forKey: Key.showMagnifier) }
     }
 
+    /// Whether a capture waits to be saved until its floating thumbnail goes away, the way the Mac's
+    /// own thumbnail works: Copy on the thumbnail then takes the capture to the clipboard instead,
+    /// and nothing is saved. With the editor opening after each capture, the editor needs the file
+    /// at once.
+    public static func savesWhenThumbnailCloses(save: Bool, showThumbnail: Bool, openEditor: Bool) -> Bool {
+        save && showThumbnail && !openEditor
+    }
+
     /// Save Retina captures at 1x (halves the pixel dimensions on 2x displays).
     public static var downscaleRetina: Bool {
         get { d.bool(forKey: Key.downscaleRetina) }

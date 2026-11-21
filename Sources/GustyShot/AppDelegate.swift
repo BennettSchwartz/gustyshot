@@ -110,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let recording = ScreenRecorder.shared.isBusy
         let unsavedEdits = AnnotationEditor.hasUnsavedChanges
         guard recording || unsavedEdits else {
-            guard hasStoppedRecordingInFlight else { return .terminateNow }
+            guard hasWorkInFlight else { return .terminateNow }
             finishStoppedRecordingsThenTerminate()
             return .terminateLater
         }
@@ -137,9 +137,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             discardRecordingThenTerminate()
             return .terminateLater
         }
-        guard hasStoppedRecordingInFlight else { return .terminateNow }
+        guard hasWorkInFlight else { return .terminateNow }
         finishStoppedRecordingsThenTerminate()
         return .terminateLater
+    }
+
+    /// A stopped recording is still on its way, or a thumbnail holds back a save that quitting
+    /// would lose.
+    private var hasWorkInFlight: Bool {
+        hasStoppedRecordingInFlight || QuickAccess.shared.hasPendingSaves
     }
 
     /// A recording was stopped but is still being finalised (by the recorder) or moved, recorded
@@ -148,11 +154,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ScreenRecorder.shared.isFinishing || coordinator.pendingRecordingDeliveries > 0
     }
 
-    /// Lets a stopped recording finish being delivered before quitting, for at most a minute
-    /// (moving a long recording to a slow volume can take a while; quitting must never hang).
+    /// Lets a stopped recording finish being delivered, then saves what the thumbnails hold back,
+    /// before quitting. Each step waits at most a minute (moving a long recording to a slow volume
+    /// can take a while; quitting must never hang).
     private func finishStoppedRecordingsThenTerminate() {
         Task { @MainActor in
             await self.waitForStoppedRecordings(atMost: .seconds(60))
+            await QuickAccess.shared.finishSaving(atMost: .seconds(60))
             NSApp.reply(toApplicationShouldTerminate: true)
         }
     }
@@ -183,6 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let partial { try? fm.removeItem(at: partial) }
             // An earlier recording stopped just before may still be on its way to the save folder.
             await self.waitForStoppedRecordings(atMost: .seconds(60))
+            await QuickAccess.shared.finishSaving(atMost: .seconds(60))
             NSApp.reply(toApplicationShouldTerminate: true)
         }
     }

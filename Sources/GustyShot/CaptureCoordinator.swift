@@ -268,7 +268,11 @@ final class CaptureCoordinator {
     }
 
     private func prepareAndPublish(_ original: Capture, after previous: Task<Void, Never>?) async {
-        let shouldSave = Prefs.afterCaptureSave
+        // With the thumbnail showing, the save waits until it goes away (Copy on it skips the save).
+        let savesLater = Prefs.savesWhenThumbnailCloses(save: Prefs.afterCaptureSave,
+                                                        showThumbnail: Prefs.afterCaptureShowQuickAccess,
+                                                        openEditor: Prefs.afterCaptureOpenEditor)
+        let shouldSave = Prefs.afterCaptureSave && !savesLater
         let shouldCopy = Prefs.afterCaptureCopyToClipboard
         // Everything slow runs off the main thread: resampling for "Save Retina at 1x", then
         // encoding the file and the clipboard data in parallel.
@@ -303,7 +307,7 @@ final class CaptureCoordinator {
         if Prefs.afterCaptureOpenEditor {
             AnnotationEditor.open(capture, sourceURL: savedURL)
         } else if Prefs.afterCaptureShowQuickAccess {
-            QuickAccess.shared.show(capture, savedURL: savedURL)
+            QuickAccess.shared.show(capture, savedURL: savedURL, savesOnClose: savesLater)
             // The thumbnail never takes focus, so VoiceOver wouldn't otherwise hear about it.
             announceForAccessibility(Self.quickAccessAnnouncement(feedback: message, noun: "Screenshot"))
         } else if let message {
@@ -325,7 +329,11 @@ final class CaptureCoordinator {
     func deliverRecording(_ original: RecordingResult) async {
         var result = original
         var savedURL: URL?
-        if Prefs.afterCaptureSave {
+        // As with screenshots, the thumbnail holds the save back until it goes away.
+        let savesLater = Prefs.savesWhenThumbnailCloses(save: Prefs.afterCaptureSave,
+                                                        showThumbnail: Prefs.afterCaptureShowQuickAccess,
+                                                        openEditor: false)
+        if Prefs.afterCaptureSave, !savesLater {
             let source = result.url
             let date = result.date
             do {
@@ -348,7 +356,7 @@ final class CaptureCoordinator {
 
         let message = Self.feedback(saved: savedURL != nil, copied: copied, noun: "Recording")
         if Prefs.afterCaptureShowQuickAccess {
-            QuickAccess.shared.show(recording: result, savedURL: savedURL)
+            QuickAccess.shared.show(recording: result, savedURL: savedURL, savesOnClose: savesLater)
             announceForAccessibility(Self.quickAccessAnnouncement(feedback: message, noun: "Recording"))
         } else if let message {
             Toast.show(message, symbol: "checkmark.circle")

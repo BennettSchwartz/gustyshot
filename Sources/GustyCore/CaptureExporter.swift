@@ -70,19 +70,33 @@ public enum CaptureExporter {
         return dest
     }
 
+    /// Copies a finished recording into the save folder and returns the copy, leaving the original
+    /// where it is. Quick Access saves this way after it has handed the original out (dragged into
+    /// an app or copied), so a drop target or a paste still finds it. On the same APFS volume the
+    /// copy is a clone and takes no time or space; the temporary-file sweep removes the original.
+    public static func copyRecordingToSaveFolder(_ url: URL, date: Date) throws -> URL {
+        let dir = SaveLocation.currentFolder()
+        let base = FileNamer.baseName(template: Prefs.fileNameTemplate, date: date, kind: .recording)
+        let dest = FileNamer.uniqueURL(in: dir, baseName: base, fileExtension: url.pathExtension.isEmpty ? "mp4" : url.pathExtension)
+        try FileManager.default.copyItem(at: url, to: dest)
+        return dest
+    }
+
     public static func temporaryDirectory() -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("GustyShot", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
 
-    /// Deletes temporary files older than `age` (a day by default). The app calls this at launch
-    /// and periodically while it runs.
-    public static func cleanTemporaryFiles(olderThan age: TimeInterval = 86_400) {
+    /// Deletes temporary files older than `age` (a day by default), except the ones in `kept`, such
+    /// as a recording whose thumbnail is still waiting to save it. The app calls this at launch and
+    /// periodically while it runs.
+    public static func cleanTemporaryFiles(olderThan age: TimeInterval = 86_400, keeping kept: Set<URL> = [],
+                                           in directory: URL = temporaryDirectory()) {
         let fm = FileManager.default
-        let dir = temporaryDirectory()
-        guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
-        for item in items {
+        let keptPaths = Set(kept.map(\.standardizedFileURL.path))
+        guard let items = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        for item in items where !keptPaths.contains(item.standardizedFileURL.path) {
             let date = (try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             if Date().timeIntervalSince(date) > age { try? fm.removeItem(at: item) }
         }

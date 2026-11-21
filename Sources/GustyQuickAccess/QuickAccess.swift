@@ -20,6 +20,11 @@ public final class QuickAccess {
     private var voiceOverObservation: NSKeyValueObservation?
     /// Captures handed to the editor from a card, by capture id, to bring back when it closes.
     private var awaitingEditor: [UUID: (capture: Capture, savedURL: URL?)] = [:]
+    /// Saves still being written, which quitting waits for.
+    private var saves: [UUID: Task<URL?, Never>] = [:]
+    /// Unsaved recordings that were on the clipboard when their card went away, with the
+    /// clipboard's change count then. They stay while the clipboard still holds them.
+    private var copiedRecordings: [URL: Int] = [:]
 
     private init() {
         screenObserver = NotificationCenter.default.addObserver(
@@ -43,14 +48,57 @@ public final class QuickAccess {
     }
 
     /// Shows a thumbnail for a still capture. `savedURL` is the file it was saved to, if any.
-    public func show(_ capture: Capture, savedURL: URL?) {
-        add(QuickAccessCard(capture: capture, savedURL: savedURL, stack: self))
+    /// `savesOnClose`: the capture isn't saved yet and saves when the thumbnail goes away, unless
+    /// Copy on the thumbnail takes it to the clipboard instead.
+    public func show(_ capture: Capture, savedURL: URL?, savesOnClose: Bool = false) {
+        add(QuickAccessCard(capture: capture, savedURL: savedURL, savesOnClose: savesOnClose, stack: self))
     }
 
     /// Shows a thumbnail for a finished recording. `savedURL` is its location in the save folder,
-    /// or nil while it still lives at `recording.url`.
-    public func show(recording: RecordingResult, savedURL: URL?) {
-        add(QuickAccessCard(recording: recording, savedURL: savedURL, stack: self))
+    /// or nil while it still lives at `recording.url`. `savesOnClose` works as for a capture.
+    public func show(recording: RecordingResult, savedURL: URL?, savesOnClose: Bool = false) {
+        add(QuickAccessCard(recording: recording, savedURL: savedURL, savesOnClose: savesOnClose, stack: self))
+    }
+
+    // MARK: Saving
+
+    /// Keeps track of a card's save until it finishes, so quitting can wait for it.
+    func track(_ save: Task<URL?, Never>) {
+        let id = UUID()
+        saves[id] = save
+        Task { [weak self] in
+            _ = await save.value
+            self?.saves[id] = nil
+        }
+    }
+
+    /// Keeps an unsaved recording out of the temporary-file sweep while the clipboard still holds
+    /// it, so a paste later still finds the file.
+    func keepWhileOnClipboard(_ url: URL, changeCount: Int) {
+        copiedRecordings[url] = changeCount
+    }
+
+    /// Temporary files the sweep has to leave alone: unsaved recordings whose thumbnails still
+    /// show, and unsaved recordings the clipboard still holds.
+    public func temporaryFilesInUse() -> Set<URL> {
+        let clipboard = FileClipboard.fileChangeCount
+        copiedRecordings = copiedRecordings.filter { $0.value == clipboard }
+        return Set(cards.compactMap(\.temporaryFileInUse)).union(copiedRecordings.keys)
+    }
+
+    /// True while a thumbnail holds back a save or a save is still being written.
+    public var hasPendingSaves: Bool {
+        !saves.isEmpty || cards.contains(where: \.holdsSave)
+    }
+
+    /// Saves every capture a thumbnail is holding back, then waits for every save to finish, for
+    /// at most `limit`. GustyShot calls it before quitting.
+    public func finishSaving(atMost limit: Duration) async {
+        for card in cards { card.saveIfPending() }
+        let deadline = ContinuousClock.now + limit
+        while !saves.isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     /// Opens the editor for a card's capture and remembers it, so the thumbnail comes back when

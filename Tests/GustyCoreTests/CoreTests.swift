@@ -381,3 +381,40 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: share.path))
     }
 }
+
+/// A capture waits to be saved while its floating thumbnail shows, so Copy on the thumbnail can
+/// keep it out of the save folder.
+@Suite struct ThumbnailSaveTests {
+    @Test func savesWhenTheThumbnailCloses() {
+        #expect(Prefs.savesWhenThumbnailCloses(save: true, showThumbnail: true, openEditor: false))
+    }
+
+    @Test func savesAtOnceOtherwise() {
+        // No thumbnail to hold the save, or the editor needs the file now.
+        #expect(!Prefs.savesWhenThumbnailCloses(save: true, showThumbnail: false, openEditor: false))
+        #expect(!Prefs.savesWhenThumbnailCloses(save: true, showThumbnail: true, openEditor: true))
+        // Nothing to save.
+        #expect(!Prefs.savesWhenThumbnailCloses(save: false, showThumbnail: true, openEditor: false))
+    }
+}
+
+@Suite struct TemporaryFileSweepTests {
+    @Test func keepsFilesInUse() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("GustySweepTest-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+        let old = Date().addingTimeInterval(-10 * 3600)
+        var files: [URL] = []
+        for name in ["Recording-held.mp4", "Recording-done.mp4", "fresh.png"] {
+            let url = dir.appendingPathComponent(name)
+            try Data("x".utf8).write(to: url)
+            if name != "fresh.png" { try fm.setAttributes([.modificationDate: old], ofItemAtPath: url.path) }
+            files.append(url)
+        }
+        CaptureExporter.cleanTemporaryFiles(olderThan: 2 * 3600, keeping: [files[0]], in: dir)
+        #expect(fm.fileExists(atPath: files[0].path))    // a thumbnail still needs it
+        #expect(!fm.fileExists(atPath: files[1].path))   // old and unused
+        #expect(fm.fileExists(atPath: files[2].path))    // too new
+    }
+}
