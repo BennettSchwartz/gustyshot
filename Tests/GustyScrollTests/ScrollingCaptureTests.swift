@@ -11,9 +11,12 @@ import Testing
     @Test func prefersTheRightSideWithTopsAligned() {
         let region = CGRect(x: 200, y: 200, width: 600, height: 500)
         let (origin, side) = PanelPlacement.place(panel, beside: region, in: visible)
-        #expect(side == .right)
-        #expect(origin.x == region.maxX + PanelPlacement.gap)
-        #expect(origin.y + panel.height == region.maxY)
+        let expectedSide: PanelPlacement.Side = .right
+        let expectedX: CGFloat = region.maxX + PanelPlacement.gap
+        let bottomAlignedY: CGFloat = origin.y + panel.height
+        #expect(side == expectedSide)
+        #expect(origin.x == expectedX)
+        #expect(bottomAlignedY == region.maxY)
     }
 
     @Test func fallsBackToTheLeft() {

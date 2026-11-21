@@ -292,9 +292,12 @@ enum SelfTest {
         guard let before = ImageOps.rgbaBytes(base), let after = ImageOps.rgbaBytes(annotated) else {
             throw Failure("couldn't read pixels")
         }
-        let changed = stride(from: 0, to: before.bytes.count, by: 4).reduce(0) { count, i in
-            before.bytes[i] != after.bytes[i] || before.bytes[i + 1] != after.bytes[i + 1] || before.bytes[i + 2] != after.bytes[i + 2]
-                ? count + 1 : count
+        // A plain loop: the equivalent one-expression reduce is slow for the type checker.
+        let old = before.bytes, new = after.bytes
+        var changed = 0
+        for i in stride(from: 0, to: old.count, by: 4) {
+            let same = old[i] == new[i] && old[i + 1] == new[i + 1] && old[i + 2] == new[i + 2]
+            if !same { changed += 1 }
         }
         let fraction = Double(changed) / Double(400 * 240)
         try require(fraction > 0.03, "annotations changed only \(changed) pixels")

@@ -5,7 +5,8 @@ import GustyCore
 
 @Suite struct SettingsTabTests {
     @Test func tabsAreInToolbarOrder() {
-        #expect(SettingsTab.allCases == [.general, .capture, .shortcuts, .recording, .privacy, .about])
+        let expected: [SettingsTab] = [.general, .capture, .shortcuts, .recording, .privacy, .about]
+        #expect(SettingsTab.allCases == expected)
     }
 
     @Test func metadataMatchesTheDesign() {

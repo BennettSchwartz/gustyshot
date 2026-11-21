@@ -29,7 +29,8 @@ import Testing
             window(id: 2, pid: 200, owner: "Mail", bounds: ["X": 0, "Y": 25, "Width": 1440, "Height": 875]),
         ]
         let result = WindowListFilter.candidates(from: list, primaryHeight: primaryHeight)
-        #expect(result.map(\.windowID) == [1, 2])
+        let ids: [CGWindowID] = result.map(\.windowID)
+        #expect(ids == [1, 2] as [CGWindowID])
         #expect(result[0].ownerName == "Safari")
         #expect(result[0].title == "Start Page")
         #expect(result[1].title.isEmpty)
@@ -64,7 +65,8 @@ import Testing
             window(id: 3, pid: ownPID, owner: "GustyShot", layer: 3),       // Quick Access thumbnail, HUD…
         ]
         let result = WindowListFilter.candidates(from: list, excludedIDs: [3], primaryHeight: primaryHeight)
-        #expect(result.map(\.windowID) == [1, 2])
+        let ids: [CGWindowID] = result.map(\.windowID)
+        #expect(ids == [1, 2] as [CGWindowID])
         #expect(result.allSatisfy { $0.isPickable })
     }
 

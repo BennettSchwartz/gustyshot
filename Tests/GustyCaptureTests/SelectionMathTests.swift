@@ -180,7 +180,8 @@ import Testing
         // Leading alignment and horizontal clamping.
         let nearRight = CGRect(x: 1400, y: 400, width: 40, height: 40)
         let leading = SelectionMath.hudOrigin(size: size, near: nearRight, in: bounds, gap: 10, alignment: .leading)
-        #expect(leading.x == CGFloat(1440 - 8 - 200))
+        let expectedLeadingX: CGFloat = 1440 - 8 - 200
+        #expect(leading.x == expectedLeadingX)
     }
 
     @Test func loupeFlipsAwayFromEdges() {
@@ -189,7 +190,8 @@ import Testing
         #expect(SelectionMath.loupeOrigin(pointer: CGPoint(x: 500, y: 500), size: size, in: bounds, offset: 20)
                 == CGPoint(x: 520, y: 326))
         let nearRight = SelectionMath.loupeOrigin(pointer: CGPoint(x: 1400, y: 500), size: size, in: bounds, offset: 20)
-        #expect(nearRight.x == CGFloat(1400 - 20 - 132))
+        let expectedNearRightX: CGFloat = 1400 - 20 - 132
+        #expect(nearRight.x == expectedNearRightX)
         let nearBottom = SelectionMath.loupeOrigin(pointer: CGPoint(x: 500, y: 50), size: size, in: bounds, offset: 20)
         #expect(nearBottom.y == 70)
     }

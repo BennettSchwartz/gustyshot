@@ -865,12 +865,15 @@ private final class TextSessionObserver: EditorModelObserver {
     @Test func menusListTheEditorCommandsWithTheirShortcuts() {
         func entry(_ item: NSMenuItem) -> String { "\(item.title)|\(item.keyEquivalent)|\(item.keyEquivalentModifierMask.rawValue)" }
         let command = NSEvent.ModifierFlags.command.rawValue
+        let commandShift = NSEvent.ModifierFlags([.command, .shift]).rawValue
         let canvas = EditorCommands.canvasMenu().items.filter { !$0.isSeparatorItem }.map(entry)
-        #expect(canvas == [
+        let expectedCanvas: [String] = [
             "Duplicate|d|\(command)", "Delete|\u{8}|0", "Copy Image|c|\(command)",
             "Zoom In|+|\(command)", "Zoom Out|-|\(command)", "Zoom to Fit|0|\(command)", "Actual Size|1|\(command)",
-        ])
+        ]
+        #expect(canvas == expectedCanvas)
         let save = EditorCommands.saveMenu(target: NSObject()).items.map(entry)
-        #expect(save == ["Save|s|\(command)", "Save As…|s|\(NSEvent.ModifierFlags([.command, .shift]).rawValue)"])
+        let expectedSave: [String] = ["Save|s|\(command)", "Save As…|s|\(commandShift)"]
+        #expect(save == expectedSave)
     }
 }

@@ -178,8 +178,10 @@ import Testing
         #expect(!cropped.hasAlpha)
         let px = try #require(ImageOps.rgbaBytes(cropped))
         // Top-left of the crop is source pixel (1, 1); bottom-right is (2, 2).
-        #expect(Array(px.bytes[0..<3]) == [50, 80, 7])
-        #expect(Array(px.bytes[12..<15]) == [100, 160, 7])
+        let topLeft: [UInt8] = Array(px.bytes[0..<3])
+        let bottomRight: [UInt8] = Array(px.bytes[12..<15])
+        #expect(topLeft == [50, 80, 7] as [UInt8])
+        #expect(bottomRight == [100, 160, 7] as [UInt8])
     }
 
     @Test func cropOutsideTheImageFails() throws {
