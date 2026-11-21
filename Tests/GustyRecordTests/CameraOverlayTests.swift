@@ -112,6 +112,57 @@ struct CameraGeometryTests {
         #expect(!CameraGeometry.circleContains(CGPoint(x: 178, y: 178), diameter: 180))
     }
 
+    @Test func fullScreenBoundsStayOffTheMenuBarAndDock() {
+        // A 1440×900 screen with an 80 pt Dock and a 30 pt menu bar.
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let visible = CGRect(x: 0, y: 80, width: 1440, height: 790)
+        let bounds = CameraGeometry.bounds(for: screen, visibleFrame: visible, diameter: 180)
+        #expect(bounds == visible)
+        #expect(CameraGeometry.defaultOrigin(diameter: 180, in: bounds) == CGPoint(x: 24, y: 104))
+        let top = CameraGeometry.cornerOrigin(.topRight, diameter: 180, in: bounds)
+        #expect(top == CGPoint(x: 1236, y: 666))
+        #expect(visible.contains(CameraGeometry.frame(origin: top, diameter: 180)))
+    }
+
+    @Test func areasInsideTheVisibleFrameAreUnchanged() {
+        let visible = CGRect(x: 0, y: 40, width: 1440, height: 830)
+        #expect(CameraGeometry.bounds(for: area, visibleFrame: visible, diameter: 180) == area)
+        #expect(CameraGeometry.bounds(for: area, visibleFrame: nil, diameter: 180) == area)
+    }
+
+    @Test func areasUnderTheDockKeepTheirOwnBounds() {
+        let visible = CGRect(x: 0, y: 80, width: 1440, height: 790)
+        // Entirely under the Dock: nothing visible to move into.
+        let dock = CGRect(x: 200, y: 0, width: 800, height: 80)
+        #expect(CameraGeometry.bounds(for: dock, visibleFrame: visible, diameter: 120) == dock)
+        // Only a sliver above the Dock, too small for the bubble.
+        let sliver = CGRect(x: 200, y: 0, width: 800, height: 150)
+        #expect(CameraGeometry.bounds(for: sliver, visibleFrame: visible, diameter: 120) == sliver)
+        // Room above the Dock: the bubble moves up there.
+        let tall = CGRect(x: 200, y: 0, width: 800, height: 400)
+        #expect(CameraGeometry.bounds(for: tall, visibleFrame: visible, diameter: 120) == CGRect(x: 200, y: 80, width: 800, height: 320))
+    }
+
+    @Test func rememberedSpotsOnTheDockAreNotReused() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let visible = CGRect(x: 0, y: 80, width: 1440, height: 790)
+        let bounds = CameraGeometry.bounds(for: screen, visibleFrame: visible, diameter: 180)
+        let onDock = CGPoint(x: 600, y: 10)
+        #expect(CameraGeometry.placement(remembered: onDock, diameter: 180, in: bounds) == CGPoint(x: 24, y: 104))
+        let underMenuBar = CGPoint(x: 600, y: 760)
+        #expect(CameraGeometry.placement(remembered: underMenuBar, diameter: 180, in: bounds) == CGPoint(x: 24, y: 104))
+        let clear = CGPoint(x: 600, y: 300)
+        #expect(CameraGeometry.placement(remembered: clear, diameter: 180, in: bounds) == clear)
+    }
+
+    @Test func theScreenHoldingMostOfTheAreaWins() {
+        let screens = [CGRect(x: 0, y: 0, width: 1440, height: 900), CGRect(x: 1440, y: 0, width: 1920, height: 1080)]
+        #expect(CameraGeometry.screenIndex(for: CGRect(x: 100, y: 100, width: 400, height: 300), screenFrames: screens) == 0)
+        #expect(CameraGeometry.screenIndex(for: CGRect(x: 1300, y: 100, width: 400, height: 300), screenFrames: screens) == 1)
+        #expect(CameraGeometry.screenIndex(for: CGRect(x: 5000, y: 100, width: 400, height: 300), screenFrames: screens) == nil)
+        #expect(CameraGeometry.screenIndex(for: area, screenFrames: []) == nil)
+    }
+
     @Test func everySizeFitsTheDefaultSpotOnASmallScreen() {
         let screen = CGRect(x: 0, y: 0, width: 1280, height: 800)
         for size in CameraBubbleSize.allCases {
@@ -144,9 +195,55 @@ struct CameraStateTests {
         #expect(CameraPresentation.resolve(enabled: false, access: .authorized, hasCamera: true) == .hidden)
         #expect(CameraPresentation.resolve(enabled: true, access: .authorized, hasCamera: true) == .live)
         #expect(CameraPresentation.resolve(enabled: true, access: .notDetermined, hasCamera: true) == .placeholder)
-        #expect(CameraPresentation.resolve(enabled: true, access: .denied, hasCamera: true) == .hidden)
         #expect(CameraPresentation.resolve(enabled: true, access: .authorized, hasCamera: false) == .hidden)
         #expect(CameraPresentation.resolve(enabled: true, access: .notDetermined, hasCamera: false) == .hidden)
+        #expect(CameraPresentation.resolve(enabled: false, access: .denied, hasCamera: true) == .hidden)
+    }
+
+    @Test func deniedAccessShowsACrossedOutCameraButNeverInAVideo() {
+        #expect(CameraPresentation.resolve(enabled: true, access: .denied, hasCamera: true) == .noAccess)
+        #expect(CameraPresentation.resolve(enabled: true, access: .denied, hasCamera: false) == .noAccess)
+        #expect(CameraPresentation.resolve(enabled: true, access: .denied, hasCamera: true, recording: true) == .hidden)
+        // Recording changes nothing else.
+        #expect(CameraPresentation.resolve(enabled: true, access: .authorized, hasCamera: true, recording: true) == .live)
+        #expect(CameraPresentation.resolve(enabled: true, access: .notDetermined, hasCamera: true, recording: true) == .placeholder)
+    }
+
+    @Test func placeholderSymbols() {
+        #expect(CameraPresentation.placeholder.placeholderSymbol == "video.fill")
+        #expect(CameraPresentation.live.placeholderSymbol == "video.fill")
+        #expect(CameraPresentation.noAccess.placeholderSymbol == "video.slash")
+        #expect(CameraPresentation.hidden.placeholderSymbol == nil)
+        let shown: [CameraPresentation] = [.placeholder, .noAccess, .live]
+        for presentation in shown {
+            let name = presentation.placeholderSymbol ?? ""
+            #expect(NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil, "\(name)")
+        }
+    }
+
+    @Test func aRecordingThatLetGoCanNeverHideALaterBubble() {
+        var ownership = CameraOwnership()
+        #expect(!ownership.isOwned)
+        let first = ownership.begin()
+        #expect(ownership.isOwned)
+        #expect(ownership.isOwner(first))
+        // Stop pressed: the first recording lets go at once.
+        let released = ownership.end(first)
+        #expect(released)
+        #expect(!ownership.isOwned)
+        // Letting go twice does nothing.
+        let releasedAgain = ownership.end(first)
+        #expect(!releasedAgain)
+        // A new recording takes over; the old token can't touch it.
+        let second = ownership.begin()
+        #expect(second != first)
+        #expect(!ownership.isOwner(first))
+        let staleRelease = ownership.end(first)
+        #expect(!staleRelease)
+        #expect(ownership.isOwner(second))
+        let secondReleased = ownership.end(second)
+        #expect(secondReleased)
+        #expect(!ownership.isOwned)
     }
 
     @Test func camerasAreOnlyLookedUpWhenItMatters() {

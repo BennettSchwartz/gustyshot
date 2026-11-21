@@ -3,18 +3,10 @@ import Foundation
 
 /// Pure geometry and formatting helpers for screen recording.
 ///
-/// Nothing here touches AppKit state, so every rule (even pixel sizes, where the control bar goes,
-/// how the timer reads) is unit-testable. All rects are AppKit global coordinates (points,
-/// bottom-left origin) unless a name says otherwise.
+/// Nothing here touches AppKit state, so every rule (codec and frame rate, even pixel sizes, where
+/// the control bar goes, how the timer reads) is unit-testable. All rects are AppKit global
+/// coordinates (points, bottom-left origin) unless a name says otherwise.
 enum RecordingLayout {
-    // MARK: Encoder limits
-
-    /// Largest width or height handed to the H.264 encoder.
-    static let maxEncoderDimension = 4096
-    /// H.264 level 5.2 frame-size limit (4096 × 2304 worth of macroblocks). Larger frames
-    /// (e.g. a full 5K display at 2x) are scaled down uniformly to fit.
-    static let maxEncoderPixelCount = 4096 * 2304
-
     // MARK: Spacing
 
     /// The dashed outline is drawn in a band this wide just outside the recorded rect.
@@ -28,9 +20,55 @@ enum RecordingLayout {
     /// Inset from the region's bottom edge when the bar has to sit inside the region.
     static let insideInset: CGFloat = 16
 
+    // MARK: Format
+
+    /// The fastest frame rate recorded with H.264. Anything faster needs HEVC.
+    static let standardMaxFPS = 60
+    /// The frame rate assumed for a display that doesn't report its refresh rate.
+    static let unknownDisplayFPS = 60
+
+    /// The frame rate a recording runs at: the one asked for, but never faster than the display
+    /// refreshes (`NSScreen.maximumFramesPerSecond`; unknown counts as 60) and never below 1.
+    static func effectiveFPS(requested: Int, displayMaximum: Int) -> Int {
+        let display = displayMaximum > 0 ? displayMaximum : unknownDisplayFPS
+        return max(min(requested, display), 1)
+    }
+
+    /// How a recording of `pointSize` points on a display with `scale` pixels per point is
+    /// encoded. H.264 plays everywhere, so it's used whenever it can carry the frame; HEVC takes
+    /// over above 60 fps and for frames larger than H.264 allows. Without HEVC, H.264 records at
+    /// up to 60 fps, scaled down to its limits.
+    static func format(
+        pointSize: CGSize,
+        scale: CGFloat,
+        requestedFPS: Int,
+        displayMaximumFPS: Int,
+        hevcAvailable: Bool
+    ) -> RecordingFormat {
+        var fps = effectiveFPS(requested: requestedFPS, displayMaximum: displayMaximumFPS)
+        let nativeWidth = evenPixels(pixelLength(pointSize.width, scale: scale))
+        let nativeHeight = evenPixels(pixelLength(pointSize.height, scale: scale))
+        let h264Fits = EncoderLimits.h264.allows(width: nativeWidth, height: nativeHeight, fps: fps)
+        let codec: VideoCodec
+        if hevcAvailable && (fps > standardMaxFPS || !h264Fits) {
+            codec = .hevc
+        } else {
+            codec = .h264
+            fps = min(fps, standardMaxFPS)
+        }
+        let size = videoPixelSize(pointSize: pointSize, scale: scale, limits: codec.limits, fps: fps)
+        return RecordingFormat(codec: codec, fps: fps, width: size.width, height: size.height)
+    }
+
+    /// How many frames ScreenCaptureKit keeps in flight: more at high frame rates, where frames
+    /// arrive faster than the encoder may hand them back.
+    static func queueDepth(fps: Int) -> Int {
+        fps > standardMaxFPS ? 8 : 6
+    }
+
     // MARK: Pixel sizes
 
-    /// Rounds a pixel length to the nearest even number (H.264 needs even dimensions), at least 2.
+    /// Rounds a pixel length to the nearest even number (encoders need even dimensions), at least 2.
     static func evenPixels(_ value: CGFloat) -> Int {
         guard value.isFinite, value > 0 else { return 2 }
         return max(2, Int((value / 2).rounded()) * 2)
@@ -43,25 +81,49 @@ enum RecordingLayout {
     }
 
     /// Output video size for a region of `pointSize` points on a display with `scale` pixels per
+    /// point, recorded with an encoder's `limits` at `fps`.
+    static func videoPixelSize(pointSize: CGSize, scale: CGFloat, limits: EncoderLimits, fps: Int) -> (width: Int, height: Int) {
+        videoPixelSize(
+            pointSize: pointSize,
+            scale: scale,
+            maxDimension: limits.maxDimension,
+            maxPixelCount: limits.maxPixelCount(fps: fps)
+        )
+    }
+
+    /// Output video size for a region of `pointSize` points on a display with `scale` pixels per
     /// point: native resolution with even dimensions, scaled down uniformly only when the frame
-    /// would exceed what the H.264 encoder accepts.
+    /// would exceed `maxDimension` on a side or `maxPixelCount` in all (H.264's by default).
     static func videoPixelSize(
         pointSize: CGSize,
         scale: CGFloat,
-        maxDimension: Int = maxEncoderDimension,
-        maxPixelCount: Int = maxEncoderPixelCount
+        maxDimension: Int = EncoderLimits.h264.maxDimension,
+        maxPixelCount: Int = EncoderLimits.h264.maxPixelCount
     ) -> (width: Int, height: Int) {
-        let k = scale.isFinite && scale > 0 ? scale : 1
-        let w = max(pointSize.width, 1) * k
-        let h = max(pointSize.height, 1) * k
+        let w = pixelLength(pointSize.width, scale: scale)
+        let h = pixelLength(pointSize.height, scale: scale)
+        let dimension = CGFloat(maxDimension)
         var factor: CGFloat = 1
-        factor = min(factor, CGFloat(maxDimension) / w)
-        factor = min(factor, CGFloat(maxDimension) / h)
+        factor = min(factor, dimension / w)
+        factor = min(factor, dimension / h)
         factor = min(factor, (CGFloat(maxPixelCount) / (w * h)).squareRoot())
         if factor >= 1 {
-            return (evenPixels(w), evenPixels(h))
+            let width = evenPixels(w)
+            let height = evenPixels(h)
+            // Rounding to even can push a frame that just fits over a limit; then round down.
+            if width <= maxDimension, height <= maxDimension, width * height <= maxPixelCount {
+                return (width, height)
+            }
+            factor = 1
         }
         return (evenPixelsRoundingDown(w * factor), evenPixelsRoundingDown(h * factor))
+    }
+
+    /// `points` in pixels at `scale` (1 when the scale is unusable), at least one point's worth.
+    private static func pixelLength(_ points: CGFloat, scale: CGFloat) -> CGFloat {
+        let k = scale.isFinite && scale > 0 ? scale : 1
+        let length = points.isFinite ? max(points, 1) : 1
+        return length * k
     }
 
     // MARK: Region
@@ -198,4 +260,57 @@ enum RecordingLayout {
     static func isOwnStatusItemWindow(ownerProcessID: pid_t?, windowLayer: Int, ownProcessID: pid_t) -> Bool {
         ownerProcessID == ownProcessID && windowLayer == Int(CGWindowLevelForKey(.statusWindow))
     }
+}
+
+// MARK: - Encoding
+
+/// The video codecs a recording can use.
+enum VideoCodec: Equatable, CaseIterable, Sendable {
+    /// Plays everywhere: used whenever it can carry the frame and the frame rate.
+    case h264
+    /// Larger frames and frame rates above 60.
+    case hevc
+
+    var limits: EncoderLimits {
+        switch self {
+        case .h264: .h264
+        case .hevc: .hevc
+        }
+    }
+}
+
+/// The most an encoder is handed: pixels on the longest side, pixels in one frame, and pixels per
+/// second (so frames shrink at high frame rates instead of overwhelming the encoder).
+struct EncoderLimits: Equatable, Sendable {
+    var maxDimension: Int
+    var maxPixelCount: Int
+    var maxPixelRate: Int
+
+    /// H.264 level 5.2: 4096 × 2304 (a 5K display at 2x is scaled down to it), at up to 60 fps.
+    static let h264 = EncoderLimits(maxDimension: 4096, maxPixelCount: 9_437_184, maxPixelRate: 566_231_040)
+
+    /// HEVC: 8192 on a side and 8192 × 4320 in all, which the hardware encoder accepts, at the
+    /// pixel rate of HEVC level 6 (4096 × 2176 at 120 fps), about what it keeps up with in real
+    /// time. A built-in Retina display at its default resolution records at full size at 120 fps,
+    /// a 5K display at 60.
+    static let hevc = EncoderLimits(maxDimension: 8192, maxPixelCount: 35_389_440, maxPixelRate: 1_069_547_520)
+
+    /// The most pixels one frame may have at `fps`.
+    func maxPixelCount(fps: Int) -> Int {
+        min(maxPixelCount, maxPixelRate / max(fps, 1))
+    }
+
+    /// True when a `width` × `height` frame at `fps` is within these limits.
+    func allows(width: Int, height: Int, fps: Int) -> Bool {
+        width <= maxDimension && height <= maxDimension && width * height <= maxPixelCount(fps: fps)
+    }
+}
+
+/// How a recording is encoded.
+struct RecordingFormat: Equatable, Sendable {
+    var codec: VideoCodec
+    var fps: Int
+    /// Even pixel dimensions of the video.
+    var width: Int
+    var height: Int
 }

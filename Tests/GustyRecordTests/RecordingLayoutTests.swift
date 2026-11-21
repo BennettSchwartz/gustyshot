@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
 import GustyCore
@@ -35,18 +36,204 @@ struct PixelSizeTests {
         // A 5K display at 2x.
         let size = RecordingLayout.videoPixelSize(pointSize: CGSize(width: 2560, height: 1440), scale: 2)
         #expect(size.width == 4096 && size.height == 2304)
-        #expect(size.width * size.height <= RecordingLayout.maxEncoderPixelCount)
+        let pixels: Int = size.width * size.height
+        #expect(pixels <= EncoderLimits.h264.maxPixelCount)
 
         // A very tall region stays within the per-side limit and keeps its aspect ratio.
         let tall = RecordingLayout.videoPixelSize(pointSize: CGSize(width: 500, height: 3000), scale: 2)
-        #expect(tall.height <= RecordingLayout.maxEncoderDimension)
+        #expect(tall.height <= EncoderLimits.h264.maxDimension)
         #expect(tall.width % 2 == 0 && tall.height % 2 == 0)
-        #expect(abs(Double(tall.width) / Double(tall.height) - 1.0 / 6.0) < 0.01)
+        let ratio: Double = Double(tall.width) / Double(tall.height)
+        #expect(abs(ratio - 1.0 / 6.0) < 0.01)
+    }
+
+    @Test func hevcKeepsBigFramesAtFullSize() {
+        let hevc = EncoderLimits.hevc
+        let fiveK = RecordingLayout.videoPixelSize(pointSize: CGSize(width: 2560, height: 1440), scale: 2, limits: hevc, fps: 60)
+        #expect(fiveK.width == 5120 && fiveK.height == 2880)
+
+        // Wider than 8192 pixels: scaled to the per-side limit.
+        let wide = RecordingLayout.videoPixelSize(pointSize: CGSize(width: 6000, height: 1000), scale: 2, limits: hevc, fps: 30)
+        #expect(wide.width <= 8192)
+        #expect(wide.width >= 8190)
+        #expect(wide.width % 2 == 0 && wide.height % 2 == 0)
+    }
+
+    @Test func highFrameRatesShrinkFramesToThePixelRate() {
+        let hevc = EncoderLimits.hevc
+        let budget: Int = hevc.maxPixelCount(fps: 120)
+        #expect(budget == 8_912_896)
+        #expect(hevc.maxPixelCount(fps: 30) == hevc.maxPixelCount)
+        #expect(hevc.maxPixelCount(fps: 0) == hevc.maxPixelCount)
+
+        let fiveK = RecordingLayout.videoPixelSize(pointSize: CGSize(width: 2560, height: 1440), scale: 2, limits: hevc, fps: 120)
+        let pixels: Int = fiveK.width * fiveK.height
+        #expect(pixels <= budget)
+        #expect(fiveK.width % 2 == 0 && fiveK.height % 2 == 0)
+        let ratio: Double = Double(fiveK.width) / Double(fiveK.height)
+        #expect(abs(ratio - 16.0 / 9.0) < 0.01)
+    }
+
+    @Test func roundingNeverPushesAFrameOverALimit() {
+        // 4095 pixels fits a 4095 limit but rounds up to an even 4096, so it has to round down.
+        let size = RecordingLayout.videoPixelSize(pointSize: CGSize(width: 4095, height: 100), scale: 1, maxDimension: 4095, maxPixelCount: 1 << 30)
+        #expect(size.width == 4094)
+        // 101 × 101 fits 10,250 pixels; rounded up to 102 × 102 it wouldn't.
+        let count = RecordingLayout.videoPixelSize(pointSize: CGSize(width: 101, height: 101), scale: 1, maxDimension: 4096, maxPixelCount: 10_250)
+        let pixels: Int = count.width * count.height
+        #expect(pixels <= 10_250)
+    }
+
+    @Test func encoderLimitsMatchTheirLevels() {
+        let h264Frame: Int = 4096 * 2304
+        let h264Rate: Int = h264Frame * 60
+        let hevcFrame: Int = 8192 * 4320
+        let hevcRate: Int = 4096 * 2176 * 120
+        #expect(EncoderLimits.h264.maxDimension == 4096)
+        #expect(EncoderLimits.h264.maxPixelCount == h264Frame)
+        #expect(EncoderLimits.h264.maxPixelRate == h264Rate)
+        #expect(EncoderLimits.hevc.maxDimension == 8192)
+        #expect(EncoderLimits.hevc.maxPixelCount == hevcFrame)
+        #expect(EncoderLimits.hevc.maxPixelRate == hevcRate)
+        #expect(VideoCodec.h264.limits == .h264)
+        #expect(VideoCodec.hevc.limits == .hevc)
+
+        #expect(EncoderLimits.h264.allows(width: 4096, height: 2304, fps: 60))
+        #expect(!EncoderLimits.h264.allows(width: 4098, height: 2000, fps: 30))
+        #expect(!EncoderLimits.h264.allows(width: 5120, height: 2880, fps: 30))
+        #expect(EncoderLimits.hevc.allows(width: 5120, height: 2880, fps: 60))
+        #expect(!EncoderLimits.hevc.allows(width: 5120, height: 2880, fps: 120))
     }
 
     @Test func degenerateInputsStillProduceAValidSize() {
         let size = RecordingLayout.videoPixelSize(pointSize: .zero, scale: 0)
         #expect(size.width >= 2 && size.height >= 2)
+    }
+}
+
+@Suite("Recording format")
+struct RecordingFormatTests {
+    /// A 14-inch MacBook Pro's built-in display: 1512 × 982 points at 2x, 120 Hz.
+    let laptop = CGSize(width: 1512, height: 982)
+    /// A 5K display at 2x.
+    let fiveK = CGSize(width: 2560, height: 1440)
+
+    private func format(_ points: CGSize, fps: Int, display: Int, hevc: Bool = true) -> RecordingFormat {
+        RecordingLayout.format(pointSize: points, scale: 2, requestedFPS: fps, displayMaximumFPS: display, hevcAvailable: hevc)
+    }
+
+    @Test func frameRateNeverExceedsTheDisplay() {
+        #expect(RecordingLayout.effectiveFPS(requested: 120, displayMaximum: 60) == 60)
+        #expect(RecordingLayout.effectiveFPS(requested: 240, displayMaximum: 120) == 120)
+        #expect(RecordingLayout.effectiveFPS(requested: 30, displayMaximum: 120) == 30)
+        #expect(RecordingLayout.effectiveFPS(requested: 165, displayMaximum: 165) == 165)
+    }
+
+    @Test func frameRateIsNeverBelowOne() {
+        #expect(RecordingLayout.effectiveFPS(requested: 0, displayMaximum: 60) == 1)
+        #expect(RecordingLayout.effectiveFPS(requested: -5, displayMaximum: 60) == 1)
+    }
+
+    @Test func anUnknownRefreshRateCountsAsSixty() {
+        #expect(RecordingLayout.effectiveFPS(requested: 120, displayMaximum: 0) == 60)
+        #expect(RecordingLayout.effectiveFPS(requested: 24, displayMaximum: -1) == 24)
+    }
+
+    @Test func standardRatesUseH264() {
+        let result = format(laptop, fps: 60, display: 120)
+        #expect(result == RecordingFormat(codec: .h264, fps: 60, width: 3024, height: 1964))
+        #expect(format(laptop, fps: 30, display: 60).codec == .h264)
+    }
+
+    @Test func highRatesUseHEVCAtFullSize() {
+        let result = format(laptop, fps: 120, display: 120)
+        #expect(result == RecordingFormat(codec: .hevc, fps: 120, width: 3024, height: 1964))
+        let fast = format(CGSize(width: 1920, height: 1080), fps: 240, display: 240)
+        #expect(fast.codec == .hevc)
+        #expect(fast.fps == 240)
+    }
+
+    @Test func aSixtyHertzDisplayKeepsH264() {
+        let result = format(laptop, fps: 120, display: 60)
+        #expect(result.codec == .h264)
+        #expect(result.fps == 60)
+    }
+
+    @Test func framesTooBigForH264UseHEVC() {
+        let result = format(fiveK, fps: 60, display: 60)
+        #expect(result == RecordingFormat(codec: .hevc, fps: 60, width: 5120, height: 2880))
+    }
+
+    @Test func withoutHEVCItsH264AtSixtyAndScaled() {
+        let big = format(fiveK, fps: 60, display: 60, hevc: false)
+        #expect(big == RecordingFormat(codec: .h264, fps: 60, width: 4096, height: 2304))
+        let fast = format(laptop, fps: 120, display: 120, hevc: false)
+        #expect(fast == RecordingFormat(codec: .h264, fps: 60, width: 3024, height: 1964))
+    }
+
+    @Test func everyChoiceStaysWithinItsCodec() {
+        let regions = [laptop, fiveK, CGSize(width: 3008, height: 1692), CGSize(width: 640, height: 360), CGSize(width: 4000, height: 300)]
+        let displays = [0, 60, 120, 144, 240]
+        for region in regions {
+            for display in displays {
+                for requested in Prefs.recordFPSChoices {
+                    for hevc in [true, false] {
+                        let result = format(region, fps: requested, display: display, hevc: hevc)
+                        let limits = result.codec.limits
+                        let label = "\(region) \(requested) fps on \(display) Hz, HEVC \(hevc)"
+                        #expect(result.fps >= 1, "\(label)")
+                        #expect(result.fps <= requested, "\(label)")
+                        #expect(limits.allows(width: result.width, height: result.height, fps: result.fps), "\(label)")
+                        #expect(result.width % 2 == 0 && result.height % 2 == 0, "\(label)")
+                        if result.codec == .h264 {
+                            #expect(result.fps <= RecordingLayout.standardMaxFPS, "\(label)")
+                        } else {
+                            #expect(hevc, "\(label)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func highFrameRatesGetADeeperQueue() {
+        #expect(RecordingLayout.queueDepth(fps: 30) == 6)
+        #expect(RecordingLayout.queueDepth(fps: 60) == 6)
+        #expect(RecordingLayout.queueDepth(fps: 120) == 8)
+        #expect(RecordingLayout.queueDepth(fps: 240) == 8)
+    }
+
+    @Test func codecsMapToScreenCaptureKitTypes() {
+        #expect(VideoCodec.h264.codecType == .h264)
+        #expect(VideoCodec.hevc.codecType == .hevc)
+    }
+}
+
+@Suite("Microphone choice")
+struct MicrophoneChoiceTests {
+    @Test func theChosenMicrophoneIsUsedWhileConnected() {
+        let id = MicrophoneDevices.captureDeviceID(preferred: "mic-1") { $0 == "mic-1" }
+        #expect(id == "mic-1")
+    }
+
+    @Test func aDisconnectedMicrophoneFallsBackToTheDefault() {
+        let id = MicrophoneDevices.captureDeviceID(preferred: "mic-1") { _ in false }
+        #expect(id == nil)
+    }
+
+    @Test func noChoiceMeansTheDefaultWithoutALookUp() {
+        var lookups = 0
+        let none = MicrophoneDevices.captureDeviceID(preferred: nil) { _ in
+            lookups += 1
+            return true
+        }
+        let empty = MicrophoneDevices.captureDeviceID(preferred: "") { _ in
+            lookups += 1
+            return true
+        }
+        #expect(none == nil)
+        #expect(empty == nil)
+        #expect(lookups == 0)
     }
 }
 

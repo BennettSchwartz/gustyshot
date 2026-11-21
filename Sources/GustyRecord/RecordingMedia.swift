@@ -86,6 +86,24 @@ enum MicrophoneAccess {
     }
 }
 
+/// Which microphone a recording uses.
+enum MicrophoneDevices {
+    /// `preferred` (an `AVCaptureDevice.uniqueID`, which `SCStreamConfiguration.microphoneCaptureDeviceID`
+    /// takes) while it's connected; nil otherwise, which records the system default microphone.
+    static func captureDeviceID(preferred: String?, isConnected: (String) -> Bool) -> String? {
+        guard let preferred, !preferred.isEmpty, isConnected(preferred) else { return nil }
+        return preferred
+    }
+
+    /// The microphone chosen in Settings while it's connected, otherwise nil (the system default).
+    static func current() -> String? {
+        captureDeviceID(preferred: Prefs.recordMicrophoneDevice) { id in
+            guard let device = AVCaptureDevice(uniqueID: id) else { return false }
+            return device.isConnected && device.hasMediaType(.audio)
+        }
+    }
+}
+
 /// Turns ScreenCaptureKit errors into messages a person can act on.
 enum RecordingErrors {
     /// ScreenCaptureKit's "insufficient storage" code. The SDK only names it

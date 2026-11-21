@@ -4,10 +4,11 @@ import Foundation
 import GustyCore
 import ImageIO
 import Testing
+import VideoToolbox
 @testable import GustyRecord
 
-/// Writes tiny H.264 movies from generated pixel buffers, so GIF export can be tested end to end
-/// without recording the screen.
+/// Writes tiny H.264 or HEVC movies from generated pixel buffers, so GIF export can be tested end
+/// to end without recording the screen.
 enum SyntheticVideo {
     struct Failure: Error, CustomStringConvertible {
         var description: String
@@ -20,12 +21,28 @@ enum SyntheticVideo {
         return dir
     }
 
+    /// True when this Mac has an HEVC encoder (hardware or software).
+    static let canEncodeHEVC: Bool = {
+        var list: CFArray?
+        guard VTCopyVideoEncoderList(nil, &list) == noErr, let encoders = list as? [[String: Any]] else { return false }
+        let key = kVTVideoEncoderList_CodecType as String
+        return encoders.contains { ($0[key] as? NSNumber)?.uint32Value == kCMVideoCodecType_HEVC }
+    }()
+
     /// A `frames`-frame clip at `fps`: a white square sliding across a colour that changes per frame.
-    static func make(in folder: URL, name: String = "Clip", width: Int = 64, height: Int = 48, fps: Int32 = 10, frames: Int = 10) async throws -> URL {
+    static func make(
+        in folder: URL,
+        name: String = "Clip",
+        width: Int = 64,
+        height: Int = 48,
+        fps: Int32 = 10,
+        frames: Int = 10,
+        codec: AVVideoCodecType = .h264
+    ) async throws -> URL {
         let url = folder.appendingPathComponent(name).appendingPathExtension("mp4")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoCodecKey: codec,
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
         ])
@@ -169,6 +186,35 @@ struct GIFExportTests {
         #expect(abs(result.duration - 1.0) < 0.05)
         let thumbnail = try #require(result.thumbnail)
         #expect(thumbnail.width == 64)
+    }
+
+    /// Recordings above 60 fps are HEVC; GIF export samples them at its own rate.
+    @Test(.enabled(if: SyntheticVideo.canEncodeHEVC))
+    func exportsHighFrameRateHEVC() async throws {
+        let folder = try SyntheticVideo.makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let video = try await SyntheticVideo.make(in: folder, width: 128, height: 96, fps: 120, frames: 120, codec: .hevc)
+
+        let asset = AVURLAsset(url: video)
+        let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+        let descriptions = try await track.load(.formatDescriptions)
+        let subtype = try #require(descriptions.first).mediaSubType
+        #expect(subtype == .hevc)
+        let rate = try await track.load(.nominalFrameRate)
+        #expect(abs(Double(rate) - 120) < 1)
+
+        let gif = try await GIFExporter.export(videoURL: video, fps: 15, maxPixelWidth: 64)
+        let info = try gifInfo(gif)
+        #expect(info.count == 15)
+        #expect(info.width == 64)
+        #expect(info.height == 48)
+        let total = info.delays.reduce(0, +)
+        #expect(abs(total - 1.0) < 0.051)
+
+        let result = try await RecordingMedia.makeResult(url: video, date: Date(), fallbackPixelSize: .zero)
+        #expect(result.pixelSize == CGSize(width: 128, height: 96))
+        #expect(abs(result.duration - 1.0) < 0.05)
+        #expect(result.thumbnail != nil)
     }
 
     @Test func emptyRecordingFileIsRejected() async throws {

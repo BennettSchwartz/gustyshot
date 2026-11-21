@@ -14,6 +14,8 @@ import GustyCore
 ///
 /// macOS is never asked for camera access while a capture overlay may cover the screen: until it
 /// has been asked, the bubble shows a placeholder, and the request happens when a recording starts.
+/// With access denied, a crossed-out placeholder stands in while choosing; a recording leaves it
+/// out and starts without the camera.
 @MainActor
 public final class CameraOverlay {
     public static let shared = CameraOverlay()
@@ -21,8 +23,6 @@ public final class CameraOverlay {
     /// Above the capture overlays (`.screenSaver`), so the bubble can be dragged while choosing
     /// what to record.
     static let windowLevel = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-    /// How long `hidePreview` waits for a recording to take the bubble over.
-    static let previewHandOff: Duration = .milliseconds(250)
     /// The longest a starting recording waits for the camera to start, so the video opens with it.
     static let feedStartWait: Duration = .seconds(2)
 
@@ -31,18 +31,21 @@ public final class CameraOverlay {
 
     /// The area the bubble is kept inside; nil while it isn't wanted.
     private var area: CGRect?
+    /// The visible frame of the screen holding `area` (the bubble stays off the menu bar and Dock).
+    private var visibleFrame: CGRect?
     private var panel: CameraBubblePanel?
     private var bubble: CameraBubbleView?
     private var feedStorage: CameraFeed?
     /// The camera start that's in flight or running (nil: the camera is off).
     private var feedRequest: FeedRequest?
     private var feedGeneration = 0
-    /// Set while a recording owns the bubble; router calls are ignored meanwhile.
-    private var recordingToken: Int?
-    private var lastToken = 0
-    private var pendingHide: Task<Void, Never>?
+    /// Which recording owns the bubble; router calls are ignored meanwhile.
+    private var ownership = CameraOwnership()
     private var drag: (pointer: CGPoint, origin: CGPoint)?
     private var appliedSettings: Settings?
+    /// Whether a recording owned the bubble when it was last brought up to date (a recording
+    /// never shows the crossed-out placeholder).
+    private var appliedOwnership = false
     private let log = Log.make("camera")
 
     private struct FeedRequest {
@@ -76,43 +79,37 @@ public final class CameraOverlay {
     // MARK: Public API
 
     /// Shows the bubble kept inside `area` (AppKit global coordinates; nil: the visible frame of
-    /// the screen under the pointer), when "Show camera" is on, a camera is connected and access
-    /// hasn't been refused. Calling it again with a new area moves the bubble inside it. Ignored
-    /// while a recording owns the bubble.
+    /// the screen under the pointer) when "Show camera" is on: the live camera, a placeholder
+    /// until macOS has been asked, or a crossed-out camera when access is off. Calling it again
+    /// with a new area moves the bubble inside it. Ignored while a recording owns the bubble.
     public func show(keepingInside area: CGRect?) {
-        guard recordingToken == nil else { return }
+        guard !ownership.isOwned else { return }
         present(in: area ?? NSScreen.underMouse.visibleFrame)
     }
 
     /// Hides the bubble and turns the camera off.
     public func hide() {
-        cancelPendingHide()
         area = nil
+        visibleFrame = nil
         tearDown()
     }
 
-    /// Hides the bubble shown while choosing what to record, after a moment's grace: a recording
-    /// that starts meanwhile takes the bubble over with the camera still running, instead of the
-    /// bubble flashing off and on. Ignored while a recording owns the bubble.
+    /// Hides the bubble shown while choosing what to record, at once, so a screenshot taken next
+    /// never contains it. Ignored while a recording owns the bubble.
     public func hidePreview() {
-        guard recordingToken == nil, area != nil, pendingHide == nil else { return }
-        pendingHide = Task { [weak self] in
-            try? await Task.sleep(for: CameraOverlay.previewHandOff)
-            guard !Task.isCancelled, let self else { return }
-            self.pendingHide = nil
-            if self.recordingToken == nil { self.hide() }
-        }
+        guard !ownership.isOwned else { return }
+        hide()
     }
 
     // MARK: Recording
 
     /// A recording of `rect` is starting: keeps the bubble up (moved inside `rect` if needed) or
-    /// shows it. Call before the capture filter is built. Returns the token for `endRecording`.
+    /// shows it, but never the crossed-out placeholder. Call before the capture filter is built.
+    /// Returns the token for `endRecording`.
     func beginRecording(keepingInside rect: CGRect) -> Int {
-        lastToken += 1
-        recordingToken = lastToken
+        let token = ownership.begin()
         present(in: rect)
-        return lastToken
+        return token
     }
 
     /// Settles camera access for the recording that began with `token`, asking macOS if it hasn't
@@ -120,9 +117,9 @@ public final class CameraOverlay {
     /// live camera, waited for briefly so the video opens with it. Otherwise the bubble goes.
     /// Returns nil when the recording ended meanwhile.
     func resolveAccessForRecording(_ token: Int) async -> CameraAccess.Outcome? {
-        guard recordingToken == token else { return nil }
+        guard ownership.isOwner(token) else { return nil }
         let outcome = await CameraAccess.resolve()
-        guard recordingToken == token else { return nil }
+        guard ownership.isOwner(token) else { return nil }
         switch outcome {
         case .granted:
             refreshPresentation()
@@ -133,10 +130,10 @@ public final class CameraOverlay {
         return outcome
     }
 
-    /// The recording that began with `token` has stopped capturing: hides the bubble.
+    /// The recording that began with `token` is stopping: hides the bubble at once. Does nothing
+    /// once that recording has let go, so a bubble shown since stays up.
     func endRecording(_ token: Int) {
-        guard recordingToken == token else { return }
-        recordingToken = nil
+        guard ownership.end(token) else { return }
         hide()
     }
 
@@ -149,10 +146,12 @@ public final class CameraOverlay {
     // MARK: Presentation
 
     private func present(in area: CGRect) {
-        cancelPendingHide()
         let moved = self.area != area
         self.area = area
-        if !isShown || appliedSettings != Settings.current {
+        let screens = NSScreen.screens
+        let index = CameraGeometry.screenIndex(for: area, screenFrames: screens.map(\.frame))
+        visibleFrame = index.map { screens[$0].visibleFrame }
+        if !isShown || appliedSettings != Settings.current || appliedOwnership != ownership.isOwned {
             refreshPresentation()
         } else if moved {
             place()
@@ -164,6 +163,7 @@ public final class CameraOverlay {
         let settings = Settings.current
         let sizeChanged = appliedSettings.map { $0.size != settings.size } ?? false
         appliedSettings = settings
+        appliedOwnership = ownership.isOwned
         guard area != nil else {
             tearDown()
             return
@@ -171,16 +171,17 @@ public final class CameraOverlay {
         let presentation = CameraPresentation.resolve(
             enabled: settings.enabled,
             access: CameraAccess.status,
-            hasCamera: CameraDevices.current() != nil
+            hasCamera: CameraDevices.current() != nil,
+            recording: ownership.isOwned
         )
         switch presentation {
         case .hidden:
             tearDown()
-        case .placeholder:
+        case .placeholder, .noAccess:
             stopFeed()
-            showWindow(resized: sizeChanged)
+            showWindow(resized: sizeChanged, presentation: presentation)
         case .live:
-            showWindow(resized: sizeChanged)
+            showWindow(resized: sizeChanged, presentation: presentation)
             startFeedIfNeeded(preferredID: settings.deviceID)
         }
     }
@@ -190,8 +191,9 @@ public final class CameraOverlay {
         refreshPresentation()
     }
 
-    private func showWindow(resized: Bool) {
+    private func showWindow(resized: Bool, presentation: CameraPresentation) {
         let panel = self.panel ?? makePanel()
+        bubble?.setPlaceholder(symbol: presentation.placeholderSymbol, accessOff: presentation == .noAccess)
         if resized, panel.isVisible {
             resizeKeepingCentre()
         } else {
@@ -216,11 +218,6 @@ public final class CameraOverlay {
         panel?.orderOut(nil)
     }
 
-    private func cancelPendingHide() {
-        pendingHide?.cancel()
-        pendingHide = nil
-    }
-
     private func makePanel() -> CameraBubblePanel {
         let diameter = Prefs.recordCameraSize.diameter
         let frame = CGRect(x: 0, y: 0, width: diameter, height: diameter)
@@ -237,16 +234,21 @@ public final class CameraOverlay {
 
     private var diameter: CGFloat { Prefs.recordCameraSize.diameter }
 
-    /// The remembered spot if the bubble fits there, otherwise the area's bottom-left corner.
+    /// Where a bubble of `diameter` may go: the area, clear of the menu bar and the Dock.
+    private func bounds(diameter: CGFloat) -> CGRect? {
+        area.map { CameraGeometry.bounds(for: $0, visibleFrame: visibleFrame, diameter: diameter) }
+    }
+
+    /// The remembered spot if the bubble fits there, otherwise the bottom-left corner.
     private func place() {
-        guard let area else { return }
-        let origin = CameraGeometry.placement(remembered: CameraPlacementStore.remembered, diameter: diameter, in: area)
+        guard let bounds = bounds(diameter: diameter) else { return }
+        let origin = CameraGeometry.placement(remembered: CameraPlacementStore.remembered, diameter: diameter, in: bounds)
         setFrame(CameraGeometry.frame(origin: origin, diameter: diameter))
     }
 
     private func resizeKeepingCentre() {
-        guard let panel, let area else { return }
-        let origin = CameraGeometry.resizedOrigin(from: panel.frame, to: diameter, in: area)
+        guard let panel, let bounds = bounds(diameter: diameter) else { return }
+        let origin = CameraGeometry.resizedOrigin(from: panel.frame, to: diameter, in: bounds)
         CameraPlacementStore.remembered = origin
         setFrame(CameraGeometry.frame(origin: origin, diameter: diameter))
     }
@@ -268,13 +270,13 @@ public final class CameraOverlay {
     }
 
     func dragMoved() {
-        guard let panel, let area, let drag else { return }
+        guard let panel, let drag, let bounds = bounds(diameter: panel.frame.width) else { return }
         let origin = CameraGeometry.draggedOrigin(
             start: drag.origin,
             pointerStart: drag.pointer,
             pointer: NSEvent.mouseLocation,
             diameter: panel.frame.width,
-            in: area
+            in: bounds
         )
         panel.setFrameOrigin(origin)
     }
@@ -288,8 +290,8 @@ public final class CameraOverlay {
 
     /// For VoiceOver, which can't drag.
     func move(to corner: CameraGeometry.Corner) {
-        guard let panel, let area else { return }
-        let origin = CameraGeometry.cornerOrigin(corner, diameter: panel.frame.width, in: area)
+        guard let panel, let bounds = bounds(diameter: panel.frame.width) else { return }
+        let origin = CameraGeometry.cornerOrigin(corner, diameter: panel.frame.width, in: bounds)
         panel.setFrameOrigin(origin)
         CameraPlacementStore.remembered = origin
     }
@@ -370,7 +372,7 @@ public final class CameraOverlay {
 
     private func waitForFeed(_ token: Int) async {
         let deadline = ContinuousClock.now + Self.feedStartWait
-        while recordingToken == token, let feedRequest, feedRequest.deviceID == nil, ContinuousClock.now < deadline {
+        while ownership.isOwner(token), let feedRequest, feedRequest.deviceID == nil, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
     }
@@ -442,7 +444,7 @@ final class CameraBubblePanel: FloatingPanel {
         title = "Camera"
     }
 
-    /// The bubble goes exactly where it's put inside the recorded area, menu bar included.
+    /// The bubble goes exactly where it's put; `CameraGeometry` keeps it clear of the menu bar.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
@@ -456,7 +458,10 @@ final class CameraBubbleView: NSView {
     let previewLayer: AVCaptureVideoPreviewLayer
 
     private let placeholder = NSImageView()
+    private var placeholderSymbol = "video.fill"
     private var placeholderSymbolSize: CGFloat = 0
+    /// Camera access is off: the placeholder is crossed out and VoiceOver says so.
+    private var accessOff = false
     private let videoHost = NSView()
     private let ring = CameraRingView()
 
@@ -471,7 +476,7 @@ final class CameraBubbleView: NSView {
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
 
-        placeholder.image = NSImage(systemSymbolName: "video.fill", accessibilityDescription: nil)
+        placeholder.image = NSImage(systemSymbolName: placeholderSymbol, accessibilityDescription: nil)
         placeholder.imageScaling = .scaleNone
         placeholder.contentTintColor = .secondaryLabelColor
         placeholder.setAccessibilityElement(false)
@@ -492,6 +497,18 @@ final class CameraBubbleView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Shows `symbol` (an SF Symbol name) while there's no video; `accessOff` marks a camera
+    /// macOS won't let GustyShot use.
+    func setPlaceholder(symbol: String?, accessOff: Bool) {
+        if accessOff != self.accessOff {
+            self.accessOff = accessOff
+            NSAccessibility.post(element: self, notification: .valueChanged)
+        }
+        guard let symbol, symbol != placeholderSymbol else { return }
+        placeholderSymbol = symbol
+        placeholder.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    }
 
     // MARK: Layers
 
@@ -590,6 +607,7 @@ final class CameraBubbleView: NSView {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .image }
     override func accessibilityLabel() -> String? { "Camera" }
+    override func accessibilityValue() -> Any? { accessOff ? "Access off" : nil }
     override func accessibilityChildren() -> [Any]? { [] }
 
     override func accessibilityPerformShowMenu() -> Bool {

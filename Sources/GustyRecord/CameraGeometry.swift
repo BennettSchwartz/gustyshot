@@ -4,8 +4,11 @@ import Foundation
 /// Pure geometry for the camera bubble: where it appears, how it's kept inside the area being
 /// recorded, and how it resizes. All rects and points are AppKit global coordinates (points,
 /// bottom-left origin). A bubble's "origin" is the bottom-left corner of its square frame.
+///
+/// The bubble stays inside its *bounds* (see `bounds(for:visibleFrame:diameter:)`): the area,
+/// minus whatever of it is under the menu bar or the Dock.
 enum CameraGeometry {
-    /// Distance between the bubble and the area's edges in its default spot (and the corners).
+    /// Distance between the bubble and the edges of its bounds in its default spot (and the corners).
     static let inset: CGFloat = 24
 
     enum Corner: CaseIterable {
@@ -27,6 +30,30 @@ enum CameraGeometry {
 
     static func frame(origin: CGPoint, diameter: CGFloat) -> CGRect {
         CGRect(x: origin.x, y: origin.y, width: diameter, height: diameter)
+    }
+
+    /// Where a bubble of `diameter` may go for `area`: the part of the area inside `visibleFrame`
+    /// (clear of the menu bar and the Dock), so a full-screen recording doesn't put it on either.
+    /// The whole area when the bubble doesn't fit in that part, or no screen is known.
+    static func bounds(for area: CGRect, visibleFrame: CGRect?, diameter: CGFloat) -> CGRect {
+        guard let visibleFrame else { return area }
+        let inside = area.intersection(visibleFrame)
+        guard !inside.isNull, inside.width >= diameter, inside.height >= diameter else { return area }
+        return inside
+    }
+
+    /// The index of the screen (of `screenFrames`) that holds most of `area`; nil when none does.
+    static func screenIndex(for area: CGRect, screenFrames: [CGRect]) -> Int? {
+        var best: (index: Int, overlap: CGFloat)?
+        for (index, frame) in screenFrames.enumerated() {
+            let shared = frame.intersection(area)
+            guard !shared.isNull else { continue }
+            let overlap = shared.width * shared.height
+            if overlap > (best?.overlap ?? 0) {
+                best = (index, overlap)
+            }
+        }
+        return best?.index
     }
 
     /// The default spot: the area's bottom-left corner, `inset` in.
@@ -141,18 +168,64 @@ enum CameraPresentation: Equatable {
     case hidden
     /// A placeholder the user can already place, before macOS has been asked for camera access.
     case placeholder
+    /// A crossed-out camera: access is denied or restricted, so a camera that's turned on still
+    /// shows on screen. Never part of a recording.
+    case noAccess
     /// The live camera.
     case live
 
     /// The bubble for the camera setting, the camera permission and whether any camera exists
     /// (only looked up when it matters). Access is never requested here: that waits until a
-    /// recording starts.
-    static func resolve(enabled: Bool, access: CameraAccess.Status, hasCamera: @autoclosure () -> Bool) -> CameraPresentation {
+    /// recording starts. A `recording` leaves a camera without access out of the video.
+    static func resolve(
+        enabled: Bool,
+        access: CameraAccess.Status,
+        hasCamera: @autoclosure () -> Bool,
+        recording: Bool = false
+    ) -> CameraPresentation {
         guard enabled else { return .hidden }
         switch access {
-        case .denied: return .hidden
+        case .denied: return recording ? .hidden : .noAccess
         case .notDetermined: return hasCamera() ? .placeholder : .hidden
         case .authorized: return hasCamera() ? .live : .hidden
         }
+    }
+
+    /// The SF Symbol standing in for the camera, or nil when there's none to show.
+    var placeholderSymbol: String? {
+        switch self {
+        case .placeholder, .live: "video.fill"
+        case .noAccess: "video.slash"
+        case .hidden: nil
+        }
+    }
+}
+
+/// Which recording owns the camera bubble. Every recording gets a new token, so one that has let
+/// go (or any stale token) can never act on a bubble shown since.
+struct CameraOwnership: Equatable {
+    /// The owning recording's token; nil while no recording owns the bubble.
+    private(set) var owner: Int?
+    private var lastToken = 0
+
+    var isOwned: Bool { owner != nil }
+
+    /// A recording takes the bubble over. Returns its token.
+    mutating func begin() -> Int {
+        lastToken += 1
+        owner = lastToken
+        return lastToken
+    }
+
+    func isOwner(_ token: Int) -> Bool {
+        owner == token
+    }
+
+    /// The recording that began with `token` lets go. False, changing nothing, when it doesn't own
+    /// the bubble (any more).
+    mutating func end(_ token: Int) -> Bool {
+        guard owner == token else { return false }
+        owner = nil
+        return true
     }
 }

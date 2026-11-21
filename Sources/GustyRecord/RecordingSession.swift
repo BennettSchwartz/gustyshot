@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreMedia
 import GustyCore
 import ScreenCaptureKit
@@ -31,6 +32,8 @@ final class RecordingSession {
     let rect: CGRect
     let screen: NSScreen
     let displayID: CGDirectDisplayID
+    /// Codec, frame rate and frame size, settled when the recording is set up.
+    let format: RecordingFormat
     let pixelSize: CGSize
     let outputURL: URL
     let ui: RecordingUI
@@ -66,13 +69,25 @@ final class RecordingSession {
         self.rect = rect
         self.screen = screen
         self.displayID = screen.displayID
-        let size = RecordingLayout.videoPixelSize(pointSize: rect.size, scale: screen.backingScaleFactor)
-        self.pixelSize = CGSize(width: size.width, height: size.height)
+        let format = RecordingLayout.format(
+            pointSize: rect.size,
+            scale: screen.backingScaleFactor,
+            requestedFPS: Prefs.recordFPS,
+            displayMaximumFPS: screen.maximumFramesPerSecond,
+            hevcAvailable: Self.canRecordHEVC()
+        )
+        self.format = format
+        self.pixelSize = CGSize(width: format.width, height: format.height)
         self.outputURL = CaptureExporter.temporaryDirectory()
             .appendingPathComponent("Recording-\(UUID().uuidString)")
             .appendingPathExtension("mp4")
         let fullScreen = RecordingLayout.isFullScreen(rect, screenFrame: screen.frame)
         self.ui = RecordingUI(recordRect: rect, screen: screen, fullScreen: fullScreen)
+    }
+
+    /// True when ScreenCaptureKit can write HEVC on this Mac.
+    static func canRecordHEVC() -> Bool {
+        SCRecordingOutputConfiguration().availableVideoCodecTypes.contains(.hevc)
     }
 
     /// Throws if the recording was cancelled or failed while an `await` was in flight.
@@ -110,7 +125,7 @@ final class RecordingSession {
         let outputConfiguration = SCRecordingOutputConfiguration()
         outputConfiguration.outputURL = outputURL
         outputConfiguration.outputFileType = .mp4
-        outputConfiguration.videoCodecType = .h264
+        outputConfiguration.videoCodecType = format.codec.codecType
         let output = SCRecordingOutput(configuration: outputConfiguration, delegate: relay)
         try stream.addRecordingOutput(output)
 
@@ -118,6 +133,7 @@ final class RecordingSession {
         self.recordingOutput = output
         self.relay = relay
         excludedIDs = ids
+        log.info("Recording \(self.format.width, privacy: .public)×\(self.format.height, privacy: .public) at \(self.format.fps, privacy: .public) fps with \(self.format.codec.codecType.rawValue, privacy: .public)")
         try await stream.startCapture()
         captureStarted = true
         captureRunning = true
@@ -164,15 +180,19 @@ final class RecordingSession {
         // Even-pixel rounding can shift the aspect ratio by a fraction of a pixel; filling the
         // frame exactly avoids hairline letterbox bars.
         configuration.preservesAspectRatio = false
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(Prefs.recordFPS))
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(format.fps))
         configuration.pixelFormat = kCVPixelFormatType_32BGRA
         configuration.colorSpaceName = CGColorSpace.sRGB
-        configuration.queueDepth = 6
+        configuration.queueDepth = RecordingLayout.queueDepth(fps: format.fps)
         configuration.showsCursor = Prefs.recordShowCursor
         configuration.showMouseClicks = Prefs.recordShowClicks
         configuration.capturesAudio = Prefs.recordSystemAudio
         configuration.excludesCurrentProcessAudio = true
         configuration.captureMicrophone = microphone
+        if microphone {
+            // The microphone chosen in Settings while it's connected; otherwise the system default.
+            configuration.microphoneCaptureDeviceID = MicrophoneDevices.current()
+        }
         if configuration.capturesAudio {
             configuration.sampleRate = 48_000
             configuration.channelCount = 2
@@ -283,6 +303,16 @@ final class RecordingSession {
         let waiters = finishWaiters
         finishWaiters.removeAll()
         waiters.forEach { $0.resume() }
+    }
+}
+
+extension VideoCodec {
+    /// The codec as ScreenCaptureKit's recording output names it.
+    var codecType: AVVideoCodecType {
+        switch self {
+        case .h264: .h264
+        case .hevc: .hevc
+        }
     }
 }
 

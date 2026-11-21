@@ -6,9 +6,9 @@ import GustyCore
 ///
 /// `start` shows a dashed outline around the region (unless it's the whole screen) and a Liquid
 /// Glass control bar, all excluded from the video. With "Show camera" on, the camera bubble
-/// (`CameraOverlay`) stays up for the whole recording and is included. `stop` finalises the
-/// file and hands a `RecordingResult` to `AppRouter.shared.deliverRecording`; `cancel` throws
-/// the recording away.
+/// (`CameraOverlay`) stays up for the whole recording and is included; it goes the moment the
+/// recording stops. `stop` finalises the file and hands a `RecordingResult` to
+/// `AppRouter.shared.deliverRecording`; `cancel` throws the recording away.
 /// Recordings are written to `CaptureExporter.temporaryDirectory()`; the app moves them on.
 @MainActor
 public final class ScreenRecorder: ObservableObject {
@@ -176,8 +176,6 @@ public final class ScreenRecorder: ObservableObject {
 
     private func complete(_ session: RecordingSession, keep: Bool, salvage: Bool) async {
         await session.stopCapture()
-        // Only now, so the camera bubble stays in the video to the last frame.
-        endCamera(for: session)
         await session.finishFile()
         guard keep else {
             session.deleteFile()
@@ -208,11 +206,12 @@ public final class ScreenRecorder: ObservableObject {
         session.deleteFile()
     }
 
-    /// Removes the session's UI and resets the published state (if it's still the current one).
-    /// A recording that's finishing keeps its camera bubble until the stream has stopped.
+    /// Removes the session's UI and camera bubble at once and resets the published state (if it's
+    /// still the current one). The bubble goes now rather than when the file is finished, so a
+    /// toolbar opened meanwhile can show its own.
     private func detach(_ session: RecordingSession) {
         session.ui.close()
-        if session.state == .cancelled { endCamera(for: session) }
+        endCamera(for: session)
         guard self.session === session else { return }
         self.session = nil
         ticker?.cancel()
@@ -226,7 +225,8 @@ public final class ScreenRecorder: ObservableObject {
         elapsed = 0
     }
 
-    /// Hides the camera bubble `session` owns, if any (once; a newer recording's bubble is safe).
+    /// Hides the camera bubble `session` owns, if any. Only once: the bubble's token keeps a
+    /// later recording's or toolbar's bubble safe.
     private func endCamera(for session: RecordingSession) {
         guard let token = session.cameraToken else { return }
         session.cameraToken = nil
