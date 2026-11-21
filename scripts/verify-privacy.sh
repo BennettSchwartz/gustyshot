@@ -2,8 +2,10 @@
 # Audits a built GustyShot.app against the promises in the README. Anyone can run it against
 # their own build:
 #   • Entitlements: an allowlist. The App Sandbox must be on, and nothing beyond the Pictures
-#     folder, user-chosen files/folders (and their bookmarks) and the microphone may be granted.
-#   • Info.plist: the only privacy prompt the app may declare is the microphone.
+#     folder, user-chosen files/folders (and their bookmarks), the microphone and the camera may
+#     be granted.
+#   • Info.plist: the only privacy prompts the app may declare are the microphone and the camera.
+#     The camera's entitlement and its prompt must come together (both or neither).
 #   • Binary: no networking, event-tap / Input Monitoring, synthesized input, Accessibility,
 #     global event monitors, Apple Events / scripting, process spawning, code loading or web views.
 # The summary at the end is printed from these results. Exits non-zero if anything fails.
@@ -49,6 +51,7 @@ ALLOWED_ENTITLEMENTS=(
     com.apple.security.files.user-selected.read-write # folders/files you pick in an Open/Save panel
     com.apple.security.files.bookmarks.app-scope      # remembering the folder you picked
     com.apple.security.device.audio-input             # microphone, only with "Record microphone"
+    com.apple.security.device.camera                  # camera, only with "Show camera"
 )
 is_allowed() {
     local key="$1" allowed
@@ -59,6 +62,7 @@ is_allowed() {
 sandbox_on=0
 entitlements_ok=1
 microphone_entitled=0
+camera_entitled=0
 while IFS= read -r key; do
     [[ -z "$key" ]] && continue
     value="$(plist_value "$ENT" "$key")"
@@ -73,6 +77,8 @@ while IFS= read -r key; do
         sandbox_on=1
     elif [[ "$key" == "com.apple.security.device.audio-input" ]]; then
         microphone_entitled=1
+    elif [[ "$key" == "com.apple.security.device.camera" ]]; then
+        camera_entitled=1
     fi
 done < <(plist_keys "$ENT")
 
@@ -82,7 +88,7 @@ else
     flag "App Sandbox is OFF (com.apple.security.app-sandbox isn't true — a SANDBOX=0 dev build?)"
 fi
 if [[ $entitlements_ok == 1 ]]; then
-    pass "Only allowlisted entitlements: no network, camera, location, contacts, photos, Downloads,"
+    pass "Only allowlisted entitlements: no network, location, contacts, photos, Downloads,"
     echo "  Apple Events, JIT, debugging or library-validation exceptions"
 fi
 
@@ -90,14 +96,26 @@ fi
 echo
 echo "── Privacy prompts declared in Info.plist ──"
 microphone_declared=0
+camera_declared=0
 prompts_ok=1
 while IFS= read -r key; do
     case "$key" in
         NSMicrophoneUsageDescription) microphone_declared=1 ;;
+        NSCameraUsageDescription) camera_declared=1 ;;
         NS*UsageDescription) flag "Unexpected privacy prompt: $key"; prompts_ok=0 ;;
     esac
 done < <(plist_keys "$PLIST")
-[[ $prompts_ok == 1 ]] && pass "None besides the microphone"
+if [[ $prompts_ok == 1 ]]; then
+    declared=""
+    [[ $microphone_declared == 1 ]] && declared="the microphone"
+    [[ $camera_declared == 1 ]] && declared="${declared:+$declared and }the camera"
+    pass "None${declared:+ besides $declared}"
+fi
+camera_ok=1
+if [[ $camera_entitled != "$camera_declared" ]]; then
+    flag "The camera entitlement and NSCameraUsageDescription must come together (entitlement: $camera_entitled, prompt: $camera_declared)"
+    camera_ok=0
+fi
 
 # ── APIs referenced by the binary ────────────────────────────────────────────────────────────
 echo
@@ -149,11 +167,16 @@ echo "• Screen & System Audio Recording (required to take screenshots)"
 if [[ $microphone_entitled == 1 && $microphone_declared == 1 ]]; then
     echo "• Microphone (only if you turn on “Record microphone”)"
 fi
+if [[ $camera_entitled == 1 && $camera_declared == 1 ]]; then
+    echo "• Camera (only if you turn on “Show camera”)"
+fi
+personal="location, contacts, calendars or photo library"
+[[ $camera_entitled == 0 && $camera_declared == 0 ]] && personal="camera, $personal"
 cannot=()
 [[ $sandbox_on == 1 && $entitlements_ok == 1 && $network_ok == 1 ]] && cannot+=("connect to the network")
 [[ $input_ok == 1 && $ax_ok == 1 ]] && cannot+=("use Accessibility or Input Monitoring")
-[[ $sandbox_on == 1 && $entitlements_ok == 1 && $prompts_ok == 1 && $personal_ok == 1 ]] \
-    && cannot+=("reach your camera, location, contacts, calendars or photo library")
+[[ $sandbox_on == 1 && $entitlements_ok == 1 && $prompts_ok == 1 && $camera_ok == 1 && $personal_ok == 1 ]] \
+    && cannot+=("reach your $personal")
 [[ $sandbox_on == 1 && $entitlements_ok == 1 && $automation_ok == 1 ]] && cannot+=("control other apps")
 [[ $spawn_ok == 1 ]] && cannot+=("launch helper processes or load extra code")
 for item in ${cannot[@]+"${cannot[@]}"}; do echo "• Cannot $item"; done

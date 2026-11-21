@@ -37,6 +37,8 @@ final class RecordingSession {
 
     var startDate: Date?
     private(set) var usesMicrophone = false
+    /// Set while this recording owns the camera bubble (see `CameraOverlay.beginRecording`).
+    var cameraToken: Int?
     /// A stream or file error that arrived while starting; `start` rethrows it.
     var startFailure: Error?
 
@@ -123,13 +125,18 @@ final class RecordingSession {
 
     /// The filter for `display` without GustyShot's own UI (and, if chosen, desktop icons), and
     /// the IDs of the `CaptureExclusion` windows it excludes. A window created after `windows`
-    /// was listed isn't among them, so the next refresh picks it up.
+    /// was listed isn't among them, so the next refresh picks it up. The camera bubble is never
+    /// excluded: it's there to be recorded.
     private func makeFilter(display: SCDisplay, windows: [SCWindow]) -> (SCContentFilter, Set<CGWindowID>) {
         let ids = CaptureExclusion.excludedWindowIDs
         let hideIcons = Prefs.hideDesktopIcons
         let ownPID = ProcessInfo.processInfo.processIdentifier
+        let cameraID = CameraOverlay.shared.windowID
         var matched = Set<CGWindowID>()
         let excluded = windows.filter { window in
+            if window.windowID == cameraID {
+                return false
+            }
             if ids.contains(window.windowID) {
                 matched.insert(window.windowID)
                 return true
@@ -226,6 +233,12 @@ final class RecordingSession {
 
     /// Stops capturing and waits (bounded) for the file output to finalise the movie.
     func stopCaptureAndFinishFile() async {
+        await stopCapture()
+        await finishFile()
+    }
+
+    /// Stops the stream: nothing on screen is recorded after this returns.
+    func stopCapture() async {
         if captureRunning, let stream {
             captureRunning = false
             do {
@@ -234,6 +247,10 @@ final class RecordingSession {
                 log.error("Stopping the recording stream failed: \(error.localizedDescription, privacy: .public)")
             }
         }
+    }
+
+    /// Waits (bounded) for the file output to finalise the movie, then lets go of the stream.
+    func finishFile() async {
         if captureStarted, recordingOutput != nil {
             await waitForFileFinished(timeout: outputStarted ? Self.finishTimeout : Self.unstartedFinishTimeout)
         }

@@ -5,8 +5,10 @@ import GustyCore
 /// Records a region of one screen to an MP4 with ScreenCaptureKit.
 ///
 /// `start` shows a dashed outline around the region (unless it's the whole screen) and a Liquid
-/// Glass control bar, all excluded from the video. `stop` finalises the file and hands a
-/// `RecordingResult` to `AppRouter.shared.deliverRecording`; `cancel` throws the recording away.
+/// Glass control bar, all excluded from the video. With "Show camera" on, the camera bubble
+/// (`CameraOverlay`) stays up for the whole recording and is included. `stop` finalises the
+/// file and hands a `RecordingResult` to `AppRouter.shared.deliverRecording`; `cancel` throws
+/// the recording away.
 /// Recordings are written to `CaptureExporter.temporaryDirectory()`; the app moves them on.
 @MainActor
 public final class ScreenRecorder: ObservableObject {
@@ -57,8 +59,12 @@ public final class ScreenRecorder: ObservableObject {
         guard session == nil else {
             throw GustyError.failed("A screen recording is already in progress.")
         }
-        guard CGPreflightScreenCaptureAccess() else { throw GustyError.permissionDenied }
+        guard CGPreflightScreenCaptureAccess() else {
+            CameraOverlay.shared.hidePreview()
+            throw GustyError.permissionDenied
+        }
         guard let recordRect = RecordingLayout.recordableRect(rect, screenFrame: screen.frame, scale: screen.backingScaleFactor) else {
+            CameraOverlay.shared.hidePreview()
             throw GustyError.failed("The area to record is too small or isn’t on this screen.")
         }
 
@@ -68,16 +74,26 @@ public final class ScreenRecorder: ObservableObject {
         session.ui.model.onDiscard = { [weak self] in self?.cancel() }
         // The UI goes up first so its windows exist when the capture filter is built.
         session.ui.show()
+        // So does the camera bubble (kept from choosing the area, if it was up), which is a
+        // normal window the video includes.
+        if Prefs.recordCamera {
+            session.cameraToken = CameraOverlay.shared.beginRecording(keepingInside: recordRect)
+        }
 
         do {
-            var useMicrophone = false
+            var microphone: MicrophoneAccess.Outcome?
             if Prefs.recordMicrophone {
-                let outcome = await MicrophoneAccess.resolve()
-                useMicrophone = outcome == .granted
-                if let note = MicrophoneAccess.note(for: outcome) {
-                    Toast.show(note, symbol: "mic.slash", duration: 3.5, on: screen)
-                }
+                microphone = await MicrophoneAccess.resolve()
             }
+            try session.checkStillStarting()
+            var camera: CameraAccess.Outcome?
+            if let token = session.cameraToken {
+                camera = await CameraOverlay.shared.resolveAccessForRecording(token)
+            }
+            if let note = RecordingStartNote.make(microphone: microphone, camera: camera) {
+                Toast.show(note.message, symbol: note.symbol, duration: 3.5, on: screen)
+            }
+            let useMicrophone = microphone == .granted
             try session.checkStillStarting()
             try await session.startCapture(microphone: useMicrophone, onEvent: eventHandler(for: session))
             try session.checkStillStarting()
@@ -159,7 +175,10 @@ public final class ScreenRecorder: ObservableObject {
     }
 
     private func complete(_ session: RecordingSession, keep: Bool, salvage: Bool) async {
-        await session.stopCaptureAndFinishFile()
+        await session.stopCapture()
+        // Only now, so the camera bubble stays in the video to the last frame.
+        endCamera(for: session)
+        await session.finishFile()
         guard keep else {
             session.deleteFile()
             announceForAccessibility("Recording discarded")
@@ -190,8 +209,10 @@ public final class ScreenRecorder: ObservableObject {
     }
 
     /// Removes the session's UI and resets the published state (if it's still the current one).
+    /// A recording that's finishing keeps its camera bubble until the stream has stopped.
     private func detach(_ session: RecordingSession) {
         session.ui.close()
+        if session.state == .cancelled { endCamera(for: session) }
         guard self.session === session else { return }
         self.session = nil
         ticker?.cancel()
@@ -203,6 +224,13 @@ public final class ScreenRecorder: ObservableObject {
         }
         isRecording = false
         elapsed = 0
+    }
+
+    /// Hides the camera bubble `session` owns, if any (once; a newer recording's bubble is safe).
+    private func endCamera(for session: RecordingSession) {
+        guard let token = session.cameraToken else { return }
+        session.cameraToken = nil
+        CameraOverlay.shared.endRecording(token)
     }
 
     // MARK: Events

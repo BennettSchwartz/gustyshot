@@ -66,6 +66,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         router.openSettings = { SettingsWindow.show() }
         router.openHistory = { HistoryWindow.show() }
         router.showOnboarding = { OnboardingWindow.show() }
+        // An area shows the camera bubble inside it; nil hides it, except while a recording owns it.
+        router.showCameraPreview = { area in
+            if let area, Prefs.recordCamera {
+                CameraOverlay.shared.show(keepingInside: area)
+            } else if !ScreenRecorder.shared.isBusy {
+                CameraOverlay.shared.hidePreview()
+            }
+        }
     }
 
     /// Opening the app again from Finder or Spotlight while it runs should visibly do something —
