@@ -16,7 +16,7 @@ final class CaptureCoordinator {
     static let shared = CaptureCoordinator()
 
     /// True while a selection overlay, countdown or scrolling panel is on screen (new captures
-    /// are ignored meanwhile; "Record Screen" still stops a running recording).
+    /// are ignored meanwhile; "Capture & Record Options" still stops a running recording).
     private(set) var isBusy = false
 
     /// True while Capture Text is waiting for Vision (a second one isn't started meanwhile).

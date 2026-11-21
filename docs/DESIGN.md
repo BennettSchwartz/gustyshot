@@ -41,30 +41,34 @@ availability checks:
 
 ### The capture toolbar
 
-Record Screen opens the capture toolbar over the live screen. It follows the rules above:
+Capture & Record Options (⇧⌘5 with the standard keys) opens the capture toolbar over the live
+screen. It behaves like the toolbar macOS shows for ⇧⌘5, and it follows the rules above:
 
-- Close is a glass circle button (`.glass`, `.buttonBorderShape(.circle)`). The Microphone and
-  Camera toggles use the same style. While no such device is connected, you can only turn a
-  toggle off, and its tooltip reads "No microphone" or "No camera".
-- The five modes share one glass capsule, with a divider between the screenshot modes and the
-  record modes. The mode buttons on it are plain, because glass never goes on glass. The selected
-  mode sits on a highlight and takes the accent colour.
-- Options is a glass button with a `chevron.down` that opens a standard `NSMenu` above it. The
-  toolbar builds the menu each time it opens, so the device lists stay current. Its sections have
-  headers, and checkmarks mark the current choices. VoiceOver announces that Options opens a
-  menu, and its show-menu action opens it too.
-  - The Timer section appears in every mode. The record modes add Frame Rate and Recording.
+- Close is a glass circle button (`.glass`, `.buttonBorderShape(.circle)`).
+- The five modes share one glass capsule, in the macOS order: Capture Full Screen, Capture Window
+  and Capture Area, a divider, then Record Full Screen and Record Area. The mode buttons on it are
+  plain, because glass never goes on glass. The selected mode sits on a highlight and takes the
+  accent colour.
+- In the screen and window modes the pointer becomes a camera, and a click captures or records
+  the screen or window under it.
+- Options is a glass button with a `chevron.down` that opens a standard `NSMenu` above it (below
+  it when the toolbar sits at the top of the screen). The toolbar builds the menu each time it
+  opens, so the device lists stay current. Its sections have headers, and checkmarks mark the
+  current choices. VoiceOver announces that Options opens a menu, and its show-menu action opens
+  it too.
+  - The sections follow macOS. Save to lists the save folder, Clipboard and Other Location….
+    Timer offers None, 5 Seconds and 10 Seconds.
+  - The record modes add Microphone and Camera. Each lists None first, then the connected
+    devices by name.
+  - Options holds Show Floating Thumbnail, Remember Last Selection and Show Mouse Pointer. The
+    record modes add Show Mouse Clicks and Record System Audio, then the Frame Rate ▸ and Camera
+    Bubble ▸ submenus.
   - Frame Rate lists the rates the recorded screen can show, and always every rate up to 60 fps.
-  - Recording starts with the Microphone ▸ and Camera ▸ submenus. Each lists Default first, then
-    the connected devices by name. The Camera submenu ends with the bubble sizes under a Size
-    header, followed by the four corners under a Position header. A corner moves the bubble, so it
-    carries no checkmark.
-  - System Audio and the two pointer toggles (Show Pointer and Highlight Clicks) close the
-    Recording section.
-- The primary button is `.glassProminent`. It reads Capture in the screenshot modes and Record,
-  tinted red, in the record modes.
+    Camera Bubble lists the sizes under a Size header and the four corners under a Position
+    header. A corner moves the bubble, so it carries no checkmark.
+- The primary button is `.glassProminent` and reads Capture or Record.
 - The toolbar sits centred on its screen, with its glass 24 pt above the Dock (the bottom of the
-  visible frame).
+  visible frame). Dragging its background moves it, and it keeps that spot for next time.
 
 Nothing on the overlay explains how to use it. The modes carry `.help` tooltips and VoiceOver
 labels, and VoiceOver help on the overlay carries the keys.

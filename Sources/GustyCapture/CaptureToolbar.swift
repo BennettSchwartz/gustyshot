@@ -11,16 +11,17 @@ public enum CaptureToolbarOutcome {
 
 // MARK: - Modes and options
 
-/// The toolbar's modes, left to right: three kinds of screenshot, then two kinds of recording.
+/// The toolbar's modes, left to right in the order the Mac's own screenshot toolbar uses: three kinds
+/// of screenshot, then two kinds of recording.
 enum CaptureToolbarMode: String, CaseIterable, Sendable {
-    case captureArea
-    case captureWindow
     case captureScreen
-    case recordArea
+    case captureWindow
+    case captureArea
     case recordScreen
+    case recordArea
 
-    static let screenshotModes: [CaptureToolbarMode] = [.captureArea, .captureWindow, .captureScreen]
-    static let recordModes: [CaptureToolbarMode] = [.recordArea, .recordScreen]
+    static let screenshotModes: [CaptureToolbarMode] = [.captureScreen, .captureWindow, .captureArea]
+    static let recordModes: [CaptureToolbarMode] = [.recordScreen, .recordArea]
 
     var isRecording: Bool { self == .recordArea || self == .recordScreen }
     /// An adjustable selection decides what is captured or recorded.
@@ -30,21 +31,21 @@ enum CaptureToolbarMode: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .captureArea: "Capture Area"
-        case .captureWindow: "Capture Window"
         case .captureScreen: "Capture Full Screen"
+        case .captureWindow: "Capture Window"
+        case .captureArea: "Capture Area"
+        case .recordScreen: "Record Full Screen"
         case .recordArea: "Record Area"
-        case .recordScreen: "Record Screen"
         }
     }
 
     var symbolName: String {
         switch self {
-        case .captureArea: "rectangle.dashed"
-        case .captureWindow: "macwindow"
         case .captureScreen: "menubar.dock.rectangle"
-        case .recordArea: "rectangle.dashed.badge.record"
+        case .captureWindow: "macwindow"
+        case .captureArea: "rectangle.dashed"
         case .recordScreen: "menubar.dock.rectangle.badge.record"
+        case .recordArea: "rectangle.dashed.badge.record"
         }
     }
 }
@@ -52,7 +53,6 @@ enum CaptureToolbarMode: String, CaseIterable, Sendable {
 /// The self-timer choices in the Options menu.
 enum CaptureToolbarTimer: Int, CaseIterable, Sendable {
     case none = 0
-    case three = 3
     case five = 5
     case ten = 10
 
@@ -178,10 +178,9 @@ enum CaptureToolbarLogic {
         return target
     }
 
-    /// The record mode the toolbar opens in: the one stored, else Record Area.
-    static func recordMode(stored: String?) -> CaptureToolbarMode {
-        guard let mode = stored.flatMap(CaptureToolbarMode.init(rawValue:)), mode.isRecording else { return .recordArea }
-        return mode
+    /// The mode the toolbar opens in: the one used last, else Capture Area.
+    static func mode(stored: String?) -> CaptureToolbarMode {
+        stored.flatMap(CaptureToolbarMode.init(rawValue:)) ?? .captureArea
     }
 
     /// The next target screen for the arrow keys in the screen modes (wrapping around).
@@ -206,19 +205,27 @@ enum CaptureToolbarLayout {
 
     /// The toolbar's frame (AppKit global, including `outerPadding`) for a toolbar of `size` on a
     /// screen: centred horizontally, with its glass `dockClearance` above the visible frame's bottom,
-    /// kept on the screen.
-    static func toolbarFrame(size: CGSize, screenFrame: CGRect, visibleFrame: CGRect) -> CGRect {
+    /// then moved by `offset` (where it was dragged to), kept on the screen.
+    static func toolbarFrame(size: CGSize, screenFrame: CGRect, visibleFrame: CGRect,
+                             offset: CGSize = .zero) -> CGRect {
         let inset = margin - outerPadding
         let minX = screenFrame.minX + inset
         let maxX = screenFrame.maxX - inset - size.width
-        let centred = screenFrame.midX - size.width / 2
+        let centred = screenFrame.midX - size.width / 2 + offset.width
         let x = min(max(centred, minX), max(maxX, minX))
 
         let minY = screenFrame.minY + inset
         let maxY = screenFrame.maxY - inset - size.height
-        let preferred = visibleFrame.minY + dockClearance - outerPadding
+        let preferred = visibleFrame.minY + dockClearance - outerPadding + offset.height
         let y = max(min(preferred, maxY), minY)
         return CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
+    }
+
+    /// The offset that `toolbarFrame(size:screenFrame:visibleFrame:offset:)` actually applied to put
+    /// the toolbar at `frame`, so a drag past the screen's edge doesn't build up unused distance.
+    static func offset(of frame: CGRect, size: CGSize, screenFrame: CGRect, visibleFrame: CGRect) -> CGSize {
+        let home = toolbarFrame(size: size, screenFrame: screenFrame, visibleFrame: visibleFrame)
+        return CGSize(width: frame.minX - home.minX, height: frame.minY - home.minY)
     }
 
     /// The toolbar's glass inside a frame from `toolbarFrame(size:screenFrame:visibleFrame:)`.
@@ -242,14 +249,19 @@ enum CaptureToolbarLayout {
     static let menuGap: CGFloat = 6
 
     /// Where the Options menu's top-left corner goes, in the toolbar view's coordinates: above the
-    /// button (the toolbar sits at the bottom of the screen), aligned with its leading edge.
+    /// button, aligned with its leading edge. When the menu doesn't fit above (the toolbar was dragged
+    /// to the top of the screen), it goes below the button instead.
     ///
     /// - Parameters:
     ///   - button: the button's frame measured from the toolbar view's top-left corner.
     ///   - viewHeight: the toolbar view's height.
     ///   - flipped: whether the toolbar view's y axis points down.
-    static func optionsMenuOrigin(button: CGRect, menuHeight: CGFloat, viewHeight: CGFloat, flipped: Bool) -> CGPoint {
-        let top: CGFloat = button.minY - menuGap - menuHeight
+    ///   - roomAbove: the space between the toolbar view's top edge and the top of the screen.
+    static func optionsMenuOrigin(button: CGRect, menuHeight: CGFloat, viewHeight: CGFloat, flipped: Bool,
+                                  roomAbove: CGFloat = .greatestFiniteMagnitude) -> CGPoint {
+        let above: CGFloat = button.minY - menuGap - menuHeight
+        let fitsAbove = roomAbove + above >= 0
+        let top: CGFloat = fitsAbove ? above : button.maxY + menuGap
         let y: CGFloat = flipped ? top : viewHeight - top
         return CGPoint(x: button.minX, y: y)
     }
@@ -261,7 +273,9 @@ enum CaptureToolbarLayout {
 struct CaptureToolbarMemory {
     static let timerKey = "capture.toolbarTimer"
     static let areaKey = "capture.toolbarArea"
-    static let recordModeKey = "capture.toolbarRecordMode"
+    static let modeKey = "capture.toolbarMode"
+    static let rememberSelectionKey = "capture.toolbarRememberSelection"
+    static let offsetKey = "capture.toolbarOffset"
 
     let defaults: UserDefaults
 
@@ -290,34 +304,50 @@ struct CaptureToolbarMemory {
         }
     }
 
-    /// The last record mode used. Screenshot modes aren't stored.
-    var recordMode: CaptureToolbarMode {
-        get { CaptureToolbarLogic.recordMode(stored: defaults.string(forKey: Self.recordModeKey)) }
+    /// The last mode used.
+    var mode: CaptureToolbarMode {
+        get { CaptureToolbarLogic.mode(stored: defaults.string(forKey: Self.modeKey)) }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: Self.modeKey) }
+    }
+
+    /// Remember Last Selection: the area modes start with the last area used. On unless turned off.
+    var rememberSelection: Bool {
+        get { defaults.object(forKey: Self.rememberSelectionKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.rememberSelectionKey) }
+    }
+
+    /// How far the toolbar was dragged from where it normally sits.
+    var offset: CGSize {
+        get {
+            guard let o = defaults.array(forKey: Self.offsetKey) as? [Double], o.count == 2,
+                  o.allSatisfy(\.isFinite) else { return .zero }
+            return CGSize(width: o[0], height: o[1])
+        }
         nonmutating set {
-            guard newValue.isRecording else { return }
-            defaults.set(newValue.rawValue, forKey: Self.recordModeKey)
+            guard newValue != .zero else {
+                defaults.removeObject(forKey: Self.offsetKey)
+                return
+            }
+            defaults.set([Double(newValue.width), Double(newValue.height)], forKey: Self.offsetKey)
         }
     }
 }
 
 // MARK: - Model
 
-/// State of the toolbar's controls. The microphone writes through to `Prefs` as it changes; the
-/// session handles everything else through the callbacks. The Options menu reads and writes its
-/// settings when it opens (`CaptureToolbarOptions`).
+/// A drag of the toolbar by its background.
+enum CaptureToolbarDrag {
+    /// `translation`: the distance moved since the drag began, in points, y up.
+    case changed(translation: CGSize)
+    case ended
+}
+
+/// State of the toolbar's controls. The session handles them through the callbacks. The Options menu
+/// reads and writes its settings when it opens (`CaptureToolbarOptions`).
 @MainActor
 final class CaptureToolbarModel: ObservableObject {
     @Published var mode: CaptureToolbarMode
     @Published var canConfirm = false
-    @Published var microphone: Bool {
-        didSet { if microphone != oldValue { Prefs.recordMicrophone = microphone } }
-    }
-    /// Changed through `onCameraChange`, which also shows or hides the camera preview.
-    @Published var camera: Bool
-    /// A microphone is connected. Without one the microphone toggle can only be turned off.
-    @Published var hasMicrophone = true
-    /// A camera is connected. Without one the camera toggle can only be turned off.
-    @Published var hasCamera = true
 
     /// The Options button's frame, measured from the toolbar view's top-left corner.
     var optionsButtonFrame: CGRect = .zero
@@ -325,12 +355,10 @@ final class CaptureToolbarModel: ObservableObject {
     var onClose: () -> Void = {}
     var onConfirm: () -> Void = {}
     var onSelectMode: (CaptureToolbarMode) -> Void = { _ in }
-    var onCameraChange: (Bool) -> Void = { _ in }
     var onShowOptions: () -> Void = {}
+    var onDrag: (CaptureToolbarDrag) -> Void = { _ in }
 
     init(mode: CaptureToolbarMode) {
         self.mode = mode
-        microphone = Prefs.recordMicrophone
-        camera = Prefs.recordCamera
     }
 }

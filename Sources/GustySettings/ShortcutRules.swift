@@ -194,6 +194,9 @@ enum HotkeyIdentity {
         string.utf8.prefix(4).reduce(OSType(0)) { ($0 << 8) | OSType($1) }
     }
 
+    /// The ID of the ⌃⌘⎋ stop-recording shortcut, well clear of the action IDs.
+    static let stopRecordingID: UInt32 = 0x5354_4F50
+
     /// 1-based index in `HotkeyAction.allCases` (0 is never used, so an empty ID can't match).
     static func id(for action: HotkeyAction) -> UInt32 {
         UInt32((HotkeyAction.allCases.firstIndex(of: action) ?? 0) + 1)

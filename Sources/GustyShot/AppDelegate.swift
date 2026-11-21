@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import GustyAnnotate
 import GustyCore
 import GustyHistory
@@ -16,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let coordinator = CaptureCoordinator.shared
     private var statusItem: StatusItemController?
+    private var stopShortcut: AnyCancellable?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // A menu bar app has no visible menu bar, but a main menu still gives every window the
@@ -41,6 +43,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hotkeys = HotkeyCenter.shared
         hotkeys.handler = { [coordinator] action in coordinator.perform(action) }
         hotkeys.start()
+        // ⌃⌘⎋ stops a recording, as on any Mac. It's registered only while one runs. `@Published`
+        // emits before the property changes, so use the emitted value.
+        stopShortcut = ScreenRecorder.shared.$isRecording
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { isRecording in
+                MainActor.assumeIsolated {
+                    HotkeyCenter.shared.setStopRecordingShortcut(isRecording ? { ScreenRecorder.shared.stop() } : nil)
+                }
+            }
 
         statusItem = StatusItemController(coordinator: coordinator)
 

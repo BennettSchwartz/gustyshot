@@ -131,8 +131,14 @@ final class CaptureToolbarSession: OverlayEventHandler {
 
     private var overlays: [(window: OverlayWindow, view: CaptureToolbarOverlayView)] = []
     private var toolbar: CaptureToolbarHostingView?
+    /// The toolbar's frame (AppKit global, including its transparent padding).
+    private var toolbarFrame: CGRect?
     /// The toolbar's glass (AppKit global), which the camera bubble stays clear of.
     private var toolbarGlassFrame: CGRect?
+    /// How far the toolbar was dragged from where it normally sits.
+    private var toolbarOffset: CGSize
+    /// `toolbarOffset` when the current drag began.
+    private var dragStartOffset: CGSize?
     /// The screen the toolbar is on, which is also the one the screen modes capture or record.
     private var target: Int
     private var continuation: CheckedContinuation<Result, Never>?
@@ -143,10 +149,16 @@ final class CaptureToolbarSession: OverlayEventHandler {
     private var windows: [WindowCandidate] = []
     private var hovered: WindowCandidate?
     private var windowClickPending = false
+    /// The mouse went down on a screen in a screen mode: releasing it there captures or records it.
+    private var screenClickPending = false
+    /// The Other Location panel is open (the overlay is hidden meanwhile).
+    private var choosingFolder = false
     /// The mouse went down on the toolbar: the drag and release that follow belong to it.
     private var pressOnToolbar = false
     /// The area was drawn, moved or resized during this session.
     private var areaChanged = false
+    /// The camera setting, kept in step with `Prefs.recordCamera`.
+    private var cameraOn = Prefs.recordCamera
     private var cameraShown = false
     /// Connected devices, refreshed as devices come and go and whenever Options opens.
     private var microphones: [CaptureDeviceChoice] = []
@@ -160,10 +172,12 @@ final class CaptureToolbarSession: OverlayEventHandler {
         self.memory = memory
         let pointer = NSEvent.mouseLocation
         editor = SelectionEditor(frames: frames, pointer: pointer)
-        model = CaptureToolbarModel(mode: memory.recordMode)
+        model = CaptureToolbarModel(mode: memory.mode)
+        toolbarOffset = memory.offset
         // The toolbar starts on the screen under the pointer; the area may be on another screen.
         target = CaptureToolbarLogic.screenIndex(containing: pointer, in: frames)
-        if let initial = CaptureToolbarLogic.initialArea(remembered: memory.area, screenFrames: frames, pointer: pointer) {
+        let remembered = memory.rememberSelection ? memory.area : nil
+        if let initial = CaptureToolbarLogic.initialArea(remembered: remembered, screenFrames: frames, pointer: pointer) {
             editor.select(initial.rect, screenIndex: initial.screenIndex)
         }
         let front = NSWorkspace.shared.frontmostApplication
@@ -193,8 +207,8 @@ final class CaptureToolbarSession: OverlayEventHandler {
         model.onClose = { [weak self] in self?.cancel() }
         model.onConfirm = { [weak self] in self?.confirm() }
         model.onSelectMode = { [weak self] mode in self?.select(mode) }
-        model.onCameraChange = { [weak self] isOn in self?.setCamera(isOn) }
         model.onShowOptions = { [weak self] in self?.scheduleOptions() }
+        model.onDrag = { [weak self] drag in self?.dragToolbar(drag) }
         let toolbar = CaptureToolbarHostingView(rootView: CaptureToolbarView(model: model))
         toolbar.sizingOptions = [.intrinsicContentSize]
         toolbar.onSizeChange = { [weak self] in self?.schedulePlacement() }
@@ -235,7 +249,7 @@ final class CaptureToolbarSession: OverlayEventHandler {
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.becameActive = true }
         })
-        // The camera bubble's Hide Camera item turns the camera setting off: keep the toggles in step.
+        // The camera bubble's Hide Camera item turns the camera setting off: keep in step.
         observers.append(center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsDidChange() }
         })
@@ -248,7 +262,7 @@ final class CaptureToolbarSession: OverlayEventHandler {
             // The user switched apps (e.g. ⌘-Tab): Return and Esc would now go to that app while the
             // overlay still covers every screen, so cancel and leave focus where they put it.
             MainActor.assumeIsolated {
-                guard let self, self.becameActive else { return }
+                guard let self, self.becameActive, !self.choosingFolder else { return }
                 self.activation.forgo()
                 self.finish(.cancelled)
             }
@@ -281,8 +295,8 @@ final class CaptureToolbarSession: OverlayEventHandler {
         model.onClose = {}
         model.onConfirm = {}
         model.onSelectMode = { _ in }
-        model.onCameraChange = { _ in }
         model.onShowOptions = {}
+        model.onDrag = { _ in }
         optionsMenu?.cancelTrackingWithoutAnimation()
         optionsMenu = nil
         for overlay in overlays {
@@ -301,10 +315,10 @@ final class CaptureToolbarSession: OverlayEventHandler {
         if model.mode.usesArea, !editor.isIdle { return }
         guard let action = CaptureToolbarLogic.action(mode: model.mode, selection: editor.selection, target: target,
                                                       screenFrames: frames, hovered: hovered) else { return }
-        if areaChanged || model.mode.usesArea, let selection = editor.selection {
+        if memory.rememberSelection, areaChanged || model.mode.usesArea, let selection = editor.selection {
             memory.area = selection.rect
         }
-        if model.mode.isRecording { memory.recordMode = model.mode }
+        memory.mode = model.mode
         finish(.confirmed(action, timer: memory.timer.seconds))
     }
 
@@ -336,6 +350,7 @@ final class CaptureToolbarSession: OverlayEventHandler {
     private func select(_ mode: CaptureToolbarMode) {
         guard mode != model.mode, continuation != nil else { return }
         model.mode = mode
+        memory.mode = mode
         enterMode()
         render()
         // The record modes add controls: keep the toolbar centred.
@@ -347,6 +362,7 @@ final class CaptureToolbarSession: OverlayEventHandler {
     /// stays where it is.
     private func enterMode() {
         windowClickPending = false
+        screenClickPending = false
         hovered = nil
         if model.mode == .captureWindow {
             windows = WindowList.snapshot()
@@ -386,7 +402,8 @@ final class CaptureToolbarSession: OverlayEventHandler {
             view.addSubview(toolbar)
         }
         let frame = CaptureToolbarLayout.toolbarFrame(size: toolbar.fittingSize, screenFrame: frames[target],
-                                                      visibleFrame: screens[target].visibleFrame)
+                                                      visibleFrame: screens[target].visibleFrame, offset: toolbarOffset)
+        toolbarFrame = frame
         let local = view.local(frame)
         if toolbar.frame != local { toolbar.frame = local }
         let glass = CaptureToolbarLayout.glassFrame(toolbarFrame: frame)
@@ -404,6 +421,29 @@ final class CaptureToolbarSession: OverlayEventHandler {
         }
     }
 
+    /// Moves the toolbar with a drag of its background, kept on its screen, and remembers where.
+    private func dragToolbar(_ drag: CaptureToolbarDrag) {
+        guard continuation != nil else { return }
+        switch drag {
+        case let .changed(translation):
+            let start = dragStartOffset ?? appliedOffset()
+            dragStartOffset = start
+            toolbarOffset = CGSize(width: start.width + translation.width, height: start.height + translation.height)
+            placeToolbar()
+        case .ended:
+            dragStartOffset = nil
+            toolbarOffset = appliedOffset()
+            memory.offset = toolbarOffset
+        }
+    }
+
+    /// The offset the toolbar actually sits at, after keeping it on its screen.
+    private func appliedOffset() -> CGSize {
+        guard let toolbar, let toolbarFrame, frames.indices.contains(target) else { return toolbarOffset }
+        return CaptureToolbarLayout.offset(of: toolbarFrame, size: toolbar.fittingSize, screenFrame: frames[target],
+                                           visibleFrame: screens[target].visibleFrame)
+    }
+
     private func toolbarContains(_ point: CGPoint) -> Bool {
         guard let toolbar, let view = toolbar.superview as? OverlayView else { return false }
         return toolbar.frame.contains(view.local(point))
@@ -414,19 +454,19 @@ final class CaptureToolbarSession: OverlayEventHandler {
     private func setCamera(_ isOn: Bool) {
         if isOn {
             Prefs.recordCamera = true
-            model.camera = true
+            cameraOn = true
             updateCameraPreview()
         } else {
             hideCameraPreview(force: true)
             Prefs.recordCamera = false
-            model.camera = false
+            cameraOn = false
         }
     }
 
     /// Shows the camera preview inside what would be recorded and clear of the toolbar, or hides it
     /// outside the record modes.
     private func updateCameraPreview() {
-        guard model.camera,
+        guard cameraOn, !choosingFolder,
               let area = CaptureToolbarLogic.recordingArea(mode: model.mode, selection: editor.selection,
                                                            target: target, screenFrames: frames) else {
             hideCameraPreview(force: false)
@@ -445,11 +485,9 @@ final class CaptureToolbarSession: OverlayEventHandler {
     /// A preference changed, possibly outside the toolbar (the bubble hid itself from its own menu).
     private func settingsDidChange() {
         guard continuation != nil else { return }
-        let microphone = Prefs.recordMicrophone
-        if microphone != model.microphone { model.microphone = microphone }
         let isOn = Prefs.recordCamera
-        guard isOn != model.camera else { return }
-        model.camera = isOn
+        guard isOn != cameraOn else { return }
+        cameraOn = isOn
         if isOn {
             updateCameraPreview()
         } else {
@@ -464,13 +502,9 @@ final class CaptureToolbarSession: OverlayEventHandler {
         guard continuation != nil else { return }
         microphones = CaptureDevices.microphones()
         cameras = CaptureDevices.cameras()
-        let hasMicrophone = !microphones.isEmpty
-        let hasCamera = !cameras.isEmpty
-        if model.hasMicrophone != hasMicrophone { model.hasMicrophone = hasMicrophone }
-        if model.hasCamera != hasCamera { model.hasCamera = hasCamera }
     }
 
-    /// A microphone or camera was connected or disconnected: update the toggles, and the menu if it's open.
+    /// A microphone or camera was connected or disconnected: update the menu if it's open.
     private func devicesDidChange() {
         refreshDevices()
         if let optionsMenu { fillOptions(optionsMenu) }
@@ -492,8 +526,10 @@ final class CaptureToolbarSession: OverlayEventHandler {
         refreshDevices()
         let menu = NSMenu(title: "Options")
         fillOptions(menu)
+        let roomAbove = toolbarFrame.map { frames[target].maxY - $0.maxY } ?? .greatestFiniteMagnitude
         let origin = CaptureToolbarLayout.optionsMenuOrigin(button: model.optionsButtonFrame, menuHeight: menu.size.height,
-                                                            viewHeight: toolbar.bounds.height, flipped: toolbar.isFlipped)
+                                                            viewHeight: toolbar.bounds.height, flipped: toolbar.isFlipped,
+                                                            roomAbove: roomAbove)
         optionsMenu = menu
         menu.popUp(positioning: nil, at: origin, in: toolbar)
         optionsMenu = nil
@@ -510,35 +546,86 @@ final class CaptureToolbarSession: OverlayEventHandler {
                                                         screenFrames: frames)
         let maximumFPS = screens.indices.contains(index) ? screens[index].maximumFramesPerSecond : 60
         return CaptureToolbarOptions.current(isRecording: model.mode.isRecording, timer: memory.timer,
-                                             screenMaximumFPS: maximumFPS, microphones: microphones, cameras: cameras)
+                                             rememberSelection: memory.rememberSelection, screenMaximumFPS: maximumFPS,
+                                             microphones: microphones, cameras: cameras)
     }
 
     private func choose(_ option: CaptureToolbarOption) {
         guard continuation != nil else { return }
         switch option {
+        case .saveToFolder:
+            Prefs.afterCaptureSave = true
+            Prefs.afterCaptureCopyToClipboard = false
+        case .saveToClipboard:
+            Prefs.afterCaptureCopyToClipboard = true
+            Prefs.afterCaptureSave = false
+        case .chooseFolder:
+            // After the menu has closed.
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.chooseFolder() }
+            }
         case let .timer(choice):
             memory.timer = choice
-        case let .frameRate(fps):
-            Prefs.recordFPS = fps
         case let .microphone(deviceID):
-            Prefs.recordMicrophoneDevice = deviceID
-            model.microphone = true
+            if let deviceID { Prefs.recordMicrophoneDevice = deviceID }
+            Prefs.recordMicrophone = deviceID != nil
         case let .camera(deviceID):
-            Prefs.recordCameraDevice = deviceID
-            setCamera(true)
+            if let deviceID { Prefs.recordCameraDevice = deviceID }
+            setCamera(deviceID != nil)
         case let .cameraSize(size):
             Prefs.recordCameraSize = size
         case let .cameraPosition(corner):
-            // Turning the camera on first makes sure there's a bubble to move.
-            setCamera(true)
             AppRouter.shared.moveCameraBubble(corner)
+        case let .frameRate(fps):
+            Prefs.recordFPS = fps
+        case let .showThumbnail(isOn):
+            Prefs.afterCaptureShowQuickAccess = isOn
+        case let .rememberSelection(isOn):
+            memory.rememberSelection = isOn
+        case let .showPointer(isOn):
+            if model.mode.isRecording { Prefs.recordShowCursor = isOn } else { Prefs.showCursorInScreenshots = isOn }
+        case let .showClicks(isOn):
+            Prefs.recordShowClicks = isOn
         case let .systemAudio(isOn):
             Prefs.recordSystemAudio = isOn
-        case let .showPointer(isOn):
-            Prefs.recordShowCursor = isOn
-        case let .highlightClicks(isOn):
-            Prefs.recordShowClicks = isOn
         }
+    }
+
+    /// Other Location: a folder panel, with the overlay out of its way. Captures then save there.
+    private func chooseFolder() {
+        guard continuation != nil, !choosingFolder else { return }
+        choosingFolder = true
+        hideCameraPreview(force: false)
+        for overlay in overlays { overlay.window.orderOut(nil) }
+
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Choose"
+        panel.directoryURL = SaveLocation.currentFolder()
+        NSApp.activate()
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try SaveLocation.setCustomFolder(url)
+                Prefs.afterCaptureSave = true
+                Prefs.afterCaptureCopyToClipboard = false
+            } catch {
+                Toast.showError(error)
+            }
+        }
+
+        choosingFolder = false
+        guard continuation != nil else { return }
+        for (i, overlay) in overlays.enumerated() where i != target {
+            overlay.window.orderFrontRegardless()
+        }
+        if overlays.indices.contains(target) {
+            overlays[target].window.makeKeyAndOrderFront(nil)
+            overlays[target].window.makeFirstResponder(overlays[target].view)
+        }
+        updateCameraPreview()
     }
 
     // MARK: State
@@ -587,7 +674,9 @@ final class CaptureToolbarSession: OverlayEventHandler {
         case .captureWindow:
             return "Click a window, or use the arrow keys to choose one. Return captures it, Escape cancels."
         case .captureScreen, .recordScreen:
-            let choose = screenCount > 1 ? "Click a screen or use the arrow keys to choose one. " : ""
+            let verb = mode.isRecording ? "record" : "capture"
+            let choose = screenCount > 1 ? "Click a screen to \(verb) it, or use the arrow keys to choose one. "
+                : "Click the screen to \(verb) it. "
             return "\(choose)\(confirm), Escape cancels."
         }
     }
@@ -687,6 +776,7 @@ final class CaptureToolbarSession: OverlayEventHandler {
             render()
         case .captureScreen, .recordScreen:
             setTarget(view.screenIndex)
+            screenClickPending = true
         }
     }
 
@@ -733,6 +823,12 @@ final class CaptureToolbarSession: OverlayEventHandler {
             if hovered != nil, !toolbarContains(point) { confirm() }
         case .captureScreen, .recordScreen:
             editor.pointer = point
+            guard screenClickPending else { return }
+            screenClickPending = false
+            // Clicking a screen captures or records it, as with the Mac's own screenshot toolbar.
+            if frames.indices.contains(target), NSMouseInRect(point, frames[target], false), !toolbarContains(point) {
+                confirm()
+            }
         }
     }
 
@@ -802,10 +898,8 @@ final class CaptureToolbarSession: OverlayEventHandler {
         switch model.mode {
         case .captureArea, .recordArea:
             return editor.cursor(at: point, screenIndex: view.screenIndex)
-        case .captureWindow:
-            return .arrow
-        case .captureScreen, .recordScreen:
-            return view.screenIndex == target ? .arrow : .pointingHand
+        case .captureWindow, .captureScreen, .recordScreen:
+            return CameraCursor.shared
         }
     }
 }

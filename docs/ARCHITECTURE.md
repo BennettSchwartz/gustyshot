@@ -39,9 +39,11 @@ GustyShot (executable)  menu bar item, capture flows; the only target that impor
 
   | Key | Module | Holds |
   |---|---|---|
-  | `capture.toolbarTimer` | GustyCapture | The capture toolbar's timer (0, 3, 5 or 10 seconds) |
+  | `capture.toolbarTimer` | GustyCapture | The capture toolbar's timer (0, 5 or 10 seconds) |
   | `capture.toolbarArea` | GustyCapture | The last area the toolbar used |
-  | `capture.toolbarRecordMode` | GustyCapture | The record mode the toolbar opens in |
+  | `capture.toolbarMode` | GustyCapture | The mode the toolbar opens in (the last one used) |
+  | `capture.toolbarRememberSelection` | GustyCapture | Options › Remember Last Selection |
+  | `capture.toolbarOffset` | GustyCapture | How far the toolbar was dragged from its usual spot |
   | `record.cameraOrigin` | GustyRecord | Where the user last put the camera bubble |
   | `annotate.tool` | GustyAnnotate | The editor's last tool |
   | `annotate.style.<tool>` | GustyAnnotate | Each tool's last style |
@@ -90,7 +92,7 @@ signatures.
     /// Live, adjustable region picker with a confirm button (e.g. "Start Scrolling Capture").
     /// A click without a drag never selects anything. Nil when cancelled.
     public static func selectRegion(confirmTitle: String, confirmSymbol: String) async -> (rect: CGRect, screen: NSScreen)?
-    /// The capture toolbar over the live screen (Record Screen opens it). Nil when cancelled or
+    /// The capture toolbar over the live screen (Capture & Record Options opens it). Nil when cancelled or
     /// when the capture failed; it reports failures the way `capture(mode:)` does.
     public static func runCaptureToolbar() async -> CaptureToolbarOutcome?
 }
@@ -105,10 +107,14 @@ public enum CaptureToolbarOutcome {
 The capture toolbar holds every recording-only option. `RecordingSession` also reads
 `Prefs.hideDesktopIcons`, which Settings › Capture sets for screenshots and recordings alike. The
 toolbar's Options menu writes `Prefs` directly, and the recorder reads them when a recording
-starts. The menu lists microphones and cameras with `AVCaptureDevice.DiscoverySession`, which needs
-no permission and opens no device. It offers the frame rates that the recorded screen's
-`NSScreen.maximumFramesPerSecond` allows, and always every rate up to 60 fps. While no microphone
-or camera is connected, the user can only turn its toggle off. The toolbar never opens a device:
+starts. Its Save to section sets `Prefs.afterCaptureSave` and `Prefs.afterCaptureCopyToClipboard`
+the way macOS does: the folder saves only, and Clipboard copies only. Other Location… hides the
+overlay, picks a folder with `NSOpenPanel` and calls `SaveLocation.setCustomFolder`. The menu
+lists microphones and cameras with `AVCaptureDevice.DiscoverySession`, which needs no permission
+and opens no device. Picking None turns `Prefs.recordMicrophone` or `Prefs.recordCamera` off, and
+picking a device stores it and turns the setting on. It offers the frame rates that the recorded
+screen's `NSScreen.maximumFramesPerSecond` allows, and always every rate up to 60 fps. The toolbar
+never opens a device:
 the camera bubble shows a placeholder while you choose, and the camera starts only once a
 recording takes the bubble over (step 7 of the capture flow).
 
@@ -228,6 +234,8 @@ public enum TextRecognizer {
     public private(set) var isSuspended: Bool
     public func start()                       // registers from Prefs; re-registers on .gustyHotkeysDidChange
     public func setSuspended(_ suspended: Bool)
+    public static let stopRecordingCombo: KeyCombo          // ⌃⌘⎋
+    public func setStopRecordingShortcut(_ handler: (() -> Void)?)   // set while recording, nil after
 }
 public enum SettingsTab: String, CaseIterable, Identifiable { case general, capture, shortcuts, privacy, about }
 @MainActor public enum SettingsWindow { public static func show(tab: SettingsTab? = nil) }
@@ -266,10 +274,12 @@ The Settings window reopens on the tab shown last. A saved tab that no longer ex
    run off the main actor. Overlapping deliveries publish their results in capture order.
 5. Capture Text takes an area, runs `TextRecognizer`, puts the text and any barcode payloads on the
    clipboard, and shows a toast.
-6. Record Screen opens the capture toolbar (`CaptureSelection.runCaptureToolbar()`). Its five
-   modes are Capture Area, Capture Window, Capture Full Screen, Record Area and Record Screen. A
-   `.capture` outcome takes the delivery path in step 4. A `.record` outcome goes to
-   `ScreenRecorder.start`. Pressing Record Screen while a recording runs stops it instead.
+6. Capture & Record Options (`HotkeyAction.recordScreen`) opens the capture toolbar
+   (`CaptureSelection.runCaptureToolbar()`). Its five modes follow the macOS order: Capture Full
+   Screen, Capture Window, Capture Area, Record Full Screen and Record Area. A `.capture` outcome
+   takes the delivery path in step 4. A `.record` outcome goes to `ScreenRecorder.start`. While a
+   recording runs, the same shortcut stops it, and so does ⌃⌘⎋, which `HotkeyCenter` registers
+   only for the length of each recording.
 7. While you choose what to record, the toolbar calls `AppRouter.showCameraPreview` with the area
    a recording would cover and the toolbar's glass frame. The bubble shows a placeholder while you
    choose, so the camera stays off. The toolbar calls it with nil when it leaves the record modes

@@ -2,8 +2,8 @@ import AppKit
 import GustyCore
 import SwiftUI
 
-/// The capture toolbar, left to right: Close, the modes (screenshots, then recordings), the
-/// microphone and camera toggles (record modes only), Options and the primary button.
+/// The capture toolbar, left to right: Close, the modes (screenshots, then recordings), Options and
+/// the primary button. Dragging it by its background moves it.
 struct CaptureToolbarView: View {
     @ObservedObject var model: CaptureToolbarModel
 
@@ -12,24 +12,27 @@ struct CaptureToolbarView: View {
             HStack(spacing: 10) {
                 closeButton
                 modePicker
-                if model.mode.isRecording {
-                    toggleButton("Microphone", isOn: model.microphone, isAvailable: model.hasMicrophone,
-                                 unavailableHelp: "No microphone", on: "mic.fill", off: "mic.slash") {
-                        model.microphone.toggle()
-                    }
-                    toggleButton("Camera", isOn: model.camera, isAvailable: model.hasCamera,
-                                 unavailableHelp: "No camera", on: "video.fill", off: "video.slash") {
-                        model.onCameraChange(!model.camera)
-                    }
-                }
                 optionsButton
                 primaryButton
             }
         }
         .controlSize(.large)
         .padding(CaptureToolbarLayout.outerPadding)
+        .contentShape(Rectangle())
+        .gesture(moveGesture)
         .fixedSize()
         .coordinateSpace(.named(CaptureToolbarView.coordinateSpace))
+    }
+
+    /// Drags that start on a control belong to it; the rest move the toolbar. Window coordinates stay
+    /// put while the toolbar moves, so the translation is measured in them.
+    private var moveGesture: some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .global)
+            .onChanged { value in
+                let translation = CGSize(width: value.translation.width, height: -value.translation.height)
+                model.onDrag(.changed(translation: translation))
+            }
+            .onEnded { _ in model.onDrag(.ended) }
     }
 
     /// The toolbar view's own coordinate space (its top-left corner is the origin).
@@ -84,22 +87,6 @@ struct CaptureToolbarView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    /// A device toggle. Without any such device it can only be turned off, and its tooltip says why.
-    private func toggleButton(_ title: String, isOn: Bool, isAvailable: Bool, unavailableHelp: String,
-                              on: String, off: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: isOn ? on : off)
-                .frame(width: CaptureToolbarView.iconSize, height: CaptureToolbarView.iconSize)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .disabled(!isAvailable && !isOn)
-        .help(isAvailable ? title : unavailableHelp)
-        .accessibilityLabel(title)
-        .accessibilityValue(isOn ? "On" : "Off")
-        .accessibilityAddTraits(.isToggle)
-    }
-
     /// Opens the Options menu (a standard `NSMenu` the session builds as it opens, so its device lists
     /// are current).
     private var optionsButton: some View {
@@ -128,16 +115,10 @@ struct CaptureToolbarView: View {
         Button {
             model.onConfirm()
         } label: {
-            if model.mode.isRecording {
-                Label("Record", systemImage: "record.circle")
-                    .padding(.horizontal, 2)
-            } else {
-                Text("Capture")
-                    .padding(.horizontal, 2)
-            }
+            Text(model.mode.isRecording ? "Record" : "Capture")
+                .padding(.horizontal, 2)
         }
         .buttonStyle(.glassProminent)
-        .tint(model.mode.isRecording ? Color.red : nil)
         .keyboardShortcut(.defaultAction)
         .disabled(!model.canConfirm)
     }
@@ -145,8 +126,7 @@ struct CaptureToolbarView: View {
     static let iconSize: CGFloat = 18
 
     /// Every SF Symbol the toolbar shows (checked by the tests).
-    nonisolated static let symbolNames: [String] = ["xmark", "mic.fill", "mic.slash", "video.fill", "video.slash",
-                                                    "chevron.down", "record.circle"]
+    nonisolated static let symbolNames: [String] = ["xmark", "chevron.down", CameraCursor.symbolName]
         + CaptureToolbarMode.allCases.map(\.symbolName)
 }
 

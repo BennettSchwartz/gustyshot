@@ -18,6 +18,8 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
     @Test func modesAreScreenshotsThenRecordings() {
         let ordered: [CaptureToolbarMode] = CaptureToolbarMode.screenshotModes + CaptureToolbarMode.recordModes
         #expect(ordered == CaptureToolbarMode.allCases)
+        // The order of the Mac's own screenshot toolbar: screen, window, area.
+        #expect(ordered == [.captureScreen, .captureWindow, .captureArea, .recordScreen, .recordArea])
         #expect(CaptureToolbarMode.screenshotModes.allSatisfy { !$0.isRecording })
         #expect(CaptureToolbarMode.recordModes.allSatisfy { $0.isRecording })
     }
@@ -32,7 +34,7 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
 
     @Test func titles() {
         let titles = CaptureToolbarMode.allCases.map(\.title)
-        #expect(titles == ["Capture Area", "Capture Window", "Capture Full Screen", "Record Area", "Record Screen"])
+        #expect(titles == ["Capture Full Screen", "Capture Window", "Capture Area", "Record Full Screen", "Record Area"])
     }
 
     @Test func everySymbolExists() {
@@ -186,6 +188,39 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
         let buttonTop: CGFloat = 56 - button.minY
         #expect(menuBottom - buttonTop == CaptureToolbarLayout.menuGap)
     }
+
+    @Test func optionsMenuOpensBelowWhenThereIsNoRoomAbove() {
+        let button = CGRect(x: 500, y: 12, width: 90, height: 32)
+        let below = CaptureToolbarLayout.optionsMenuOrigin(button: button, menuHeight: 300, viewHeight: 56, flipped: true,
+                                                           roomAbove: 100)
+        #expect(below == CGPoint(x: 500, y: 44 + CaptureToolbarLayout.menuGap))
+        let above = CaptureToolbarLayout.optionsMenuOrigin(button: button, menuHeight: 300, viewHeight: 56, flipped: true,
+                                                           roomAbove: 400)
+        #expect(above == CGPoint(x: 500, y: -294))
+    }
+
+    @Test func draggedAwayFromItsUsualPlace() {
+        let visible = CGRect(x: 0, y: 70, width: 1440, height: 800)
+        let home = CaptureToolbarLayout.toolbarFrame(size: size, screenFrame: mainScreen, visibleFrame: visible)
+        let moved = CaptureToolbarLayout.toolbarFrame(size: size, screenFrame: mainScreen, visibleFrame: visible,
+                                                      offset: CGSize(width: -200, height: 300))
+        #expect(moved.minX == home.minX - 200)
+        #expect(moved.minY == home.minY + 300)
+        #expect(CaptureToolbarLayout.offset(of: moved, size: size, screenFrame: mainScreen, visibleFrame: visible)
+                == CGSize(width: -200, height: 300))
+    }
+
+    @Test func aDragPastTheEdgeStopsAtIt() {
+        let visible = CGRect(x: 0, y: 70, width: 1440, height: 800)
+        let frame = CaptureToolbarLayout.toolbarFrame(size: size, screenFrame: mainScreen, visibleFrame: visible,
+                                                      offset: CGSize(width: 5000, height: 5000))
+        let glass = CaptureToolbarLayout.glassFrame(toolbarFrame: frame)
+        #expect(glass.maxX == mainScreen.maxX - CaptureToolbarLayout.margin)
+        #expect(glass.maxY == mainScreen.maxY - CaptureToolbarLayout.margin)
+        // The offset it actually sits at, so dragging back responds at once.
+        let applied = CaptureToolbarLayout.offset(of: frame, size: size, screenFrame: mainScreen, visibleFrame: visible)
+        #expect(applied.width < 5000 && applied.height < 5000)
+    }
 }
 
 @Suite struct CaptureToolbarActionTests {
@@ -293,30 +328,48 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
         body(CaptureToolbarMemory(defaults: defaults), defaults)
     }
 
-    @Test func opensInRecordAreaByDefault() {
+    @Test func opensInCaptureAreaByDefault() {
         withMemory { memory, _ in
-            #expect(memory.recordMode == .recordArea)
+            #expect(memory.mode == .captureArea)
         }
     }
 
-    @Test func remembersTheLastRecordMode() {
+    @Test func remembersTheLastMode() {
         withMemory { memory, defaults in
-            memory.recordMode = .recordScreen
-            #expect(memory.recordMode == .recordScreen)
-            #expect(defaults.string(forKey: CaptureToolbarMemory.recordModeKey) == "recordScreen")
-            // Screenshot modes are never what the toolbar opens in.
-            memory.recordMode = .captureWindow
-            #expect(memory.recordMode == .recordScreen)
-            memory.recordMode = .recordArea
-            #expect(memory.recordMode == .recordArea)
+            memory.mode = .recordScreen
+            #expect(memory.mode == .recordScreen)
+            #expect(defaults.string(forKey: CaptureToolbarMemory.modeKey) == "recordScreen")
+            memory.mode = .captureWindow
+            #expect(memory.mode == .captureWindow)
         }
     }
 
-    @Test func ignoresAStoredScreenshotOrUnknownMode() {
-        #expect(CaptureToolbarLogic.recordMode(stored: nil) == .recordArea)
-        #expect(CaptureToolbarLogic.recordMode(stored: "captureArea") == .recordArea)
-        #expect(CaptureToolbarLogic.recordMode(stored: "somethingElse") == .recordArea)
-        #expect(CaptureToolbarLogic.recordMode(stored: "recordScreen") == .recordScreen)
+    @Test func ignoresAnUnknownMode() {
+        #expect(CaptureToolbarLogic.mode(stored: nil) == .captureArea)
+        #expect(CaptureToolbarLogic.mode(stored: "somethingElse") == .captureArea)
+        #expect(CaptureToolbarLogic.mode(stored: "recordArea") == .recordArea)
+        #expect(CaptureToolbarLogic.mode(stored: "captureScreen") == .captureScreen)
+    }
+
+    @Test func remembersTheLastSelectionUnlessTurnedOff() {
+        withMemory { memory, defaults in
+            #expect(memory.rememberSelection)
+            memory.rememberSelection = false
+            #expect(!memory.rememberSelection)
+            #expect(defaults.object(forKey: CaptureToolbarMemory.rememberSelectionKey) as? Bool == false)
+        }
+    }
+
+    @Test func remembersWhereTheToolbarWasDragged() {
+        withMemory { memory, defaults in
+            #expect(memory.offset == .zero)
+            memory.offset = CGSize(width: -120, height: 340)
+            #expect(memory.offset == CGSize(width: -120, height: 340))
+            memory.offset = .zero
+            #expect(defaults.object(forKey: CaptureToolbarMemory.offsetKey) == nil)
+            defaults.set([1.0], forKey: CaptureToolbarMemory.offsetKey)
+            #expect(memory.offset == .zero)
+        }
     }
 
     @Test func remembersTheArea() {
@@ -331,16 +384,19 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
     }
 
     @Test func usesPrivateKeys() {
-        let keys = [CaptureToolbarMemory.timerKey, CaptureToolbarMemory.areaKey, CaptureToolbarMemory.recordModeKey]
-        #expect(keys == ["capture.toolbarTimer", "capture.toolbarArea", "capture.toolbarRecordMode"])
+        let keys = [CaptureToolbarMemory.timerKey, CaptureToolbarMemory.areaKey, CaptureToolbarMemory.modeKey,
+                    CaptureToolbarMemory.rememberSelectionKey, CaptureToolbarMemory.offsetKey]
+        #expect(keys == ["capture.toolbarTimer", "capture.toolbarArea", "capture.toolbarMode",
+                         "capture.toolbarRememberSelection", "capture.toolbarOffset"])
     }
 
     @Test func timerChoices() {
         let seconds = CaptureToolbarTimer.allCases.map(\.seconds)
-        #expect(seconds == [0, 3, 5, 10])
+        #expect(seconds == [0, 5, 10])
         let titles = CaptureToolbarTimer.allCases.map(\.title)
-        #expect(titles == ["None", "3 Seconds", "5 Seconds", "10 Seconds"])
+        #expect(titles == ["None", "5 Seconds", "10 Seconds"])
         #expect(CaptureToolbarTimer(storedSeconds: 5) == .five)
+        #expect(CaptureToolbarTimer(storedSeconds: 3) == CaptureToolbarTimer.none)
         #expect(CaptureToolbarTimer(storedSeconds: 7) == CaptureToolbarTimer.none)
         #expect(CaptureToolbarTimer(storedSeconds: -3) == CaptureToolbarTimer.none)
     }
@@ -481,38 +537,36 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
     let builtIn = CaptureDeviceChoice(id: "built-in", name: "MacBook Pro Microphone")
     let interface = CaptureDeviceChoice(id: "usb", name: "audio interface")
 
-    @Test func defaultComesFirstThenDevicesByName() {
-        let list = CaptureDevices.menuChoices(connected: [studio, builtIn, interface])
-        #expect(list.first == CaptureDeviceChoice.systemDefault)
-        #expect(list.first?.id == nil)
-        let names = list.map(\.name)
-        #expect(names == ["Default", "audio interface", "MacBook Pro Microphone", "Studio Display Microphone"])
+    @Test func devicesByName() {
+        let names = CaptureDevices.menuChoices(connected: [studio, builtIn, interface]).map(\.name)
+        #expect(names == ["audio interface", "MacBook Pro Microphone", "Studio Display Microphone"])
     }
 
     @Test func listsEachDeviceOnce() {
         // A device can match more than one device type.
-        let list = CaptureDevices.menuChoices(connected: [builtIn, studio, builtIn])
-        let ids = list.map(\.id)
-        #expect(ids == [nil, "built-in", "studio"])
+        let ids = CaptureDevices.menuChoices(connected: [builtIn, studio, builtIn]).map(\.id)
+        #expect(ids == ["built-in", "studio"])
     }
 
     @Test func sameNamesKeepAStableOrder() {
         let first = CaptureDeviceChoice(id: "a", name: "USB Audio")
         let second = CaptureDeviceChoice(id: "b", name: "USB Audio")
-        let ids = CaptureDevices.menuChoices(connected: [second, first]).map(\.id)
-        #expect(ids == [nil, "a", "b"])
-    }
-
-    @Test func noDevicesStillListsDefault() {
-        #expect(CaptureDevices.menuChoices(connected: []) == [CaptureDeviceChoice.systemDefault])
+        #expect(CaptureDevices.menuChoices(connected: [second, first]).map(\.id) == ["a", "b"])
     }
 
     @Test func checksTheStoredDeviceWhileItsConnected() {
         let connected = [studio, builtIn]
-        #expect(CaptureDevices.checked(stored: "studio", connected: connected) == "studio")
-        #expect(CaptureDevices.checked(stored: nil, connected: connected) == nil)
-        // Disconnected: recordings use the default meanwhile, so Default is checked.
-        #expect(CaptureDevices.checked(stored: "gone", connected: connected) == nil)
+        #expect(CaptureDevices.checked(stored: "studio", systemDefault: "built-in", connected: connected) == "studio")
+    }
+
+    @Test func otherwiseChecksTheSystemDefault() {
+        let connected = [studio, builtIn]
+        // Recordings use the system default meanwhile.
+        #expect(CaptureDevices.checked(stored: nil, systemDefault: "built-in", connected: connected) == "built-in")
+        #expect(CaptureDevices.checked(stored: "gone", systemDefault: "built-in", connected: connected) == "built-in")
+        // No default reported: the first one listed.
+        #expect(CaptureDevices.checked(stored: nil, systemDefault: nil, connected: connected) == "built-in")
+        #expect(CaptureDevices.checked(stored: nil, systemDefault: nil, connected: []) == nil)
     }
 }
 
@@ -521,12 +575,16 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
     static let mic = CaptureDeviceChoice(id: "mic", name: "MacBook Pro Microphone")
     static let camera = CaptureDeviceChoice(id: "cam", name: "FaceTime HD Camera")
 
-    static func options(isRecording: Bool = true, frameRate: Int = 60, screenMaximumFPS: Int = 120,
-                        microphones: [CaptureDeviceChoice] = [mic], cameras: [CaptureDeviceChoice] = [camera]) -> CaptureToolbarOptions {
+    static func options(isRecording: Bool = true, saves: Bool = true, copies: Bool = false, microphoneOn: Bool = true,
+                        cameraOn: Bool = false, frameRate: Int = 60, screenMaximumFPS: Int = 120,
+                        microphones: [CaptureDeviceChoice] = [mic],
+                        cameras: [CaptureDeviceChoice] = [camera]) -> CaptureToolbarOptions {
         CaptureToolbarOptions(
-            isRecording: isRecording, timer: .five, frameRate: frameRate, screenMaximumFPS: screenMaximumFPS,
-            microphones: microphones, microphoneDevice: "mic", cameras: cameras, cameraDevice: nil,
-            cameraSize: .large, systemAudio: true, showPointer: false, highlightClicks: true
+            isRecording: isRecording, saveFolderName: "GustyShot", saves: saves, copies: copies, timer: .five,
+            microphoneOn: microphoneOn, microphones: microphones, microphoneDevice: "mic", defaultMicrophone: nil,
+            cameraOn: cameraOn, cameras: cameras, cameraDevice: nil, defaultCamera: "cam", cameraSize: .large,
+            frameRate: frameRate, screenMaximumFPS: screenMaximumFPS, showThumbnail: true, rememberSelection: true,
+            showPointer: false, showClicks: true, systemAudio: true
         )
     }
 
@@ -568,95 +626,117 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
         return nil
     }
 
-    @Test func screenshotModesOfferTheTimer() {
+    @Test func screenshotSectionsFollowTheMac() {
         let entries = Self.options(isRecording: false).menuEntries
+        #expect(Self.headers(entries) == ["Save to", "Timer", "Options"])
+        #expect(Self.titles(Self.section("Options", in: entries)) == [
+            "Show Floating Thumbnail", "Remember Last Selection", "Show Mouse Pointer",
+        ])
+    }
+
+    @Test func recordSectionsAddMicrophoneAndCamera() {
+        let entries = Self.options().menuEntries
+        #expect(Self.headers(entries) == ["Save to", "Timer", "Microphone", "Camera", "Options"])
+        let options = Self.section("Options", in: entries)
+        #expect(Self.titles(options) == [
+            "Show Floating Thumbnail", "Remember Last Selection", "Show Mouse Pointer", "Show Mouse Clicks",
+            "Record System Audio", "Frame Rate", "Camera Bubble",
+        ])
+        #expect(Self.checkedTitles(options) == [
+            "Show Floating Thumbnail", "Remember Last Selection", "Show Mouse Clicks", "Record System Audio",
+        ])
+    }
+
+    @Test func saveTo() {
         let expected: [CaptureToolbarMenuEntry] = [
-            .header("Timer"),
+            .item("GustyShot", checked: true, option: .saveToFolder),
+            .item("Clipboard", checked: false, option: .saveToClipboard),
+            .item("Other Location…", checked: false, option: .chooseFolder),
+        ]
+        #expect(Self.section("Save to", in: Self.options(isRecording: false).menuEntries) == expected)
+        let copying = Self.section("Save to", in: Self.options(saves: false, copies: true).menuEntries)
+        #expect(Self.checkedTitles(copying) == ["Clipboard"])
+    }
+
+    @Test func timer() {
+        let expected: [CaptureToolbarMenuEntry] = [
             .item("None", checked: false, option: .timer(.none)),
-            .item("3 Seconds", checked: false, option: .timer(.three)),
             .item("5 Seconds", checked: true, option: .timer(.five)),
             .item("10 Seconds", checked: false, option: .timer(.ten)),
         ]
-        #expect(entries == expected)
+        #expect(Self.section("Timer", in: Self.options(isRecording: false).menuEntries) == expected)
     }
 
-    @Test func recordModesAddFrameRateAndRecording() {
-        let entries = Self.options().menuEntries
-        #expect(Self.headers(entries) == ["Timer", "Frame Rate", "Recording"])
-        let recording = Self.section("Recording", in: entries)
-        #expect(Self.titles(recording) == ["Microphone", "Camera", "System Audio", "Show Pointer", "Highlight Clicks"])
-        #expect(Self.checkedTitles(recording) == ["System Audio", "Highlight Clicks"])
-    }
-
-    @Test func frameRatesForTheScreen() {
-        let entries = Self.options(frameRate: 60, screenMaximumFPS: 120).menuEntries
-        let rates = Self.section("Frame Rate", in: entries)
-        #expect(Self.titles(rates) == ["24 fps", "30 fps", "60 fps", "90 fps", "120 fps"])
-        #expect(Self.checkedTitles(rates) == ["60 fps"])
-        #expect(rates.contains(.item("120 fps", checked: false, option: .frameRate(120))))
-    }
-
-    @Test func aFrameRateTheScreenCantShowChecksTheHighest() {
-        let entries = Self.options(frameRate: 240, screenMaximumFPS: 60).menuEntries
-        let rates = Self.section("Frame Rate", in: entries)
-        #expect(Self.titles(rates) == ["24 fps", "30 fps", "60 fps"])
-        #expect(Self.checkedTitles(rates) == ["60 fps"])
-    }
-
-    @Test func microphoneSubmenu() throws {
-        let entries = Self.section("Recording", in: Self.options().menuEntries)
-        let microphone = try #require(Self.submenu("Microphone", in: entries))
-        #expect(microphone.enabled)
+    @Test func microphoneSection() {
         let expected: [CaptureToolbarMenuEntry] = [
-            .item("Default", checked: false, option: .microphone(nil)),
+            .item("None", checked: false, option: .microphone(nil)),
             .item("MacBook Pro Microphone", checked: true, option: .microphone("mic")),
         ]
-        #expect(microphone.entries == expected)
+        #expect(Self.section("Microphone", in: Self.options().menuEntries) == expected)
+        let off = Self.section("Microphone", in: Self.options(microphoneOn: false).menuEntries)
+        #expect(Self.checkedTitles(off) == ["None"])
     }
 
-    @Test func cameraSubmenuListsCamerasThenSizesThenPositions() throws {
-        let entries = Self.section("Recording", in: Self.options().menuEntries)
-        let camera = try #require(Self.submenu("Camera", in: entries))
-        #expect(camera.enabled)
-        #expect(Self.titles(camera.entries) == [
-            "Default", "FaceTime HD Camera", "Small", "Medium", "Large",
-            "Bottom Left", "Bottom Right", "Top Left", "Top Right",
+    @Test func cameraSectionChecksTheDefaultCameraWhenOn() {
+        let off = Self.section("Camera", in: Self.options().menuEntries)
+        #expect(off == [
+            .item("None", checked: true, option: .camera(nil)),
+            .item("FaceTime HD Camera", checked: false, option: .camera("cam")),
         ])
-        #expect(Self.checkedTitles(camera.entries) == ["Default", "Large"])
-        #expect(Self.headers(camera.entries) == ["Size", "Position"])
-        #expect(camera.entries.contains(.item("FaceTime HD Camera", checked: false, option: .camera("cam"))))
-        #expect(camera.entries.contains(.item("Small", checked: false, option: .cameraSize(.small))))
+        let on = Self.section("Camera", in: Self.options(cameraOn: true).menuEntries)
+        #expect(Self.checkedTitles(on) == ["FaceTime HD Camera"])
     }
 
-    @Test func positionItemsMoveTheBubbleToEachCorner() throws {
-        let entries = Self.section("Recording", in: Self.options().menuEntries)
-        let camera = try #require(Self.submenu("Camera", in: entries))
-        let positions = Self.section("Position", in: camera.entries)
+    @Test func withoutDevicesOnlyNoneIsListed() {
+        let entries = Self.options(microphones: [], cameras: []).menuEntries
+        #expect(Self.titles(Self.section("Microphone", in: entries)) == ["None"])
+        #expect(Self.titles(Self.section("Camera", in: entries)) == ["None"])
+        #expect(Self.submenu("Camera Bubble", in: entries)?.enabled == false)
+    }
+
+    @Test func frameRatesForTheScreen() throws {
+        let rates = try #require(Self.submenu("Frame Rate", in: Self.options(frameRate: 60, screenMaximumFPS: 120).menuEntries))
+        #expect(rates.enabled)
+        #expect(Self.titles(rates.entries) == ["24 fps", "30 fps", "60 fps", "90 fps", "120 fps"])
+        #expect(Self.checkedTitles(rates.entries) == ["60 fps"])
+        #expect(rates.entries.contains(.item("120 fps", checked: false, option: .frameRate(120))))
+    }
+
+    @Test func aFrameRateTheScreenCantShowChecksTheHighest() throws {
+        let rates = try #require(Self.submenu("Frame Rate", in: Self.options(frameRate: 240, screenMaximumFPS: 60).menuEntries))
+        #expect(Self.titles(rates.entries) == ["24 fps", "30 fps", "60 fps"])
+        #expect(Self.checkedTitles(rates.entries) == ["60 fps"])
+    }
+
+    @Test func cameraBubbleSizesAndPositions() throws {
+        let off = try #require(Self.submenu("Camera Bubble", in: Self.options().menuEntries))
+        #expect(!off.enabled)
+        let bubble = try #require(Self.submenu("Camera Bubble", in: Self.options(cameraOn: true).menuEntries))
+        #expect(bubble.enabled)
+        #expect(Self.headers(bubble.entries) == ["Size", "Position"])
+        #expect(Self.titles(bubble.entries) == [
+            "Small", "Medium", "Large", "Bottom Left", "Bottom Right", "Top Left", "Top Right",
+        ])
+        #expect(Self.checkedTitles(bubble.entries) == ["Large"])
+        let positions = Self.section("Position", in: bubble.entries)
         let expected: [CaptureToolbarMenuEntry] = CameraBubbleCorner.allCases.map { corner in
             .item(corner.displayName, checked: false, option: .cameraPosition(corner))
         }
         #expect(positions == expected)
-        #expect(positions.count == 4)
-    }
-
-    @Test func deviceSubmenusAreUnavailableWithoutDevices() throws {
-        let entries = Self.options(microphones: [], cameras: []).menuEntries
-        let microphone = try #require(Self.submenu("Microphone", in: entries))
-        let camera = try #require(Self.submenu("Camera", in: entries))
-        #expect(!microphone.enabled)
-        #expect(!camera.enabled)
     }
 
     @Test func togglesFlipTheirSetting() {
-        let recording = Self.section("Recording", in: Self.options().menuEntries)
-        #expect(recording.contains(.item("System Audio", checked: true, option: .systemAudio(false))))
-        #expect(recording.contains(.item("Show Pointer", checked: false, option: .showPointer(true))))
-        #expect(recording.contains(.item("Highlight Clicks", checked: true, option: .highlightClicks(false))))
+        let options = Self.section("Options", in: Self.options().menuEntries)
+        #expect(options.contains(.item("Show Floating Thumbnail", checked: true, option: .showThumbnail(false))))
+        #expect(options.contains(.item("Remember Last Selection", checked: true, option: .rememberSelection(false))))
+        #expect(options.contains(.item("Show Mouse Pointer", checked: false, option: .showPointer(true))))
+        #expect(options.contains(.item("Show Mouse Clicks", checked: true, option: .showClicks(false))))
+        #expect(options.contains(.item("Record System Audio", checked: true, option: .systemAudio(false))))
     }
 
     @Test func copyHasNoEmDashes() {
-        var all = Self.options().menuEntries
-        for title in ["Microphone", "Camera"] {
+        var all = Self.options(cameraOn: true).menuEntries
+        for title in ["Frame Rate", "Camera Bubble"] {
             all += Self.submenu(title, in: all)?.entries ?? []
         }
         let text = Self.titles(all) + Self.headers(all)
@@ -671,45 +751,35 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
         let menu = CaptureToolbarOptionsMenu.make(CaptureToolbarOptionsTests.options().menuEntries) { _ in }
         let first = try #require(menu.items.first)
         #expect(first.isSectionHeader)
-        #expect(first.title == "Timer")
+        #expect(first.title == "Save to")
         let headers = menu.items.filter(\.isSectionHeader).map(\.title)
-        #expect(headers == ["Timer", "Frame Rate", "Recording"])
+        #expect(headers == ["Save to", "Timer", "Microphone", "Camera", "Options"])
         let checked = menu.items.filter { $0.state == .on }.map(\.title)
-        #expect(checked == ["5 Seconds", "60 fps", "System Audio", "Highlight Clicks"])
+        #expect(checked == ["GustyShot", "5 Seconds", "MacBook Pro Microphone", "None", "Show Floating Thumbnail",
+                            "Remember Last Selection", "Show Mouse Clicks", "Record System Audio"])
 
-        let microphone = try #require(menu.items.first { $0.title == "Microphone" })
-        #expect(microphone.isEnabled)
-        #expect(microphone.submenu?.items.first?.title == "Default")
-        let camera = try #require(menu.items.first { $0.title == "Camera" })
-        let cameraItems = camera.submenu?.items ?? []
-        let sizeHeader = try #require(cameraItems.firstIndex { $0.isSectionHeader && $0.title == "Size" })
-        let sizes = cameraItems[(sizeHeader + 1)...].prefix(3).map(\.title)
-        #expect(sizes == ["Small", "Medium", "Large"])
-        let positions = cameraItems.suffix(4).map(\.title)
-        #expect(positions == ["Bottom Left", "Bottom Right", "Top Left", "Top Right"])
-        #expect(cameraItems.suffix(4).allSatisfy { $0.state == .off })
-    }
-
-    @Test func unavailableDeviceListsAreDisabled() throws {
-        let options = CaptureToolbarOptionsTests.options(microphones: [], cameras: [])
-        let menu = CaptureToolbarOptionsMenu.make(options.menuEntries) { _ in }
-        let microphone = try #require(menu.items.first { $0.title == "Microphone" })
-        #expect(!microphone.isEnabled)
+        let rates = try #require(menu.items.first { $0.title == "Frame Rate" })
+        #expect(rates.isEnabled)
+        #expect(rates.submenu?.items.first?.title == "24 fps")
+        let bubble = try #require(menu.items.first { $0.title == "Camera Bubble" })
+        #expect(!bubble.isEnabled)
     }
 
     @Test func choosingAnItemReportsItsOption() throws {
         var chosen: [CaptureToolbarOption] = []
-        let menu = CaptureToolbarOptionsMenu.make(CaptureToolbarOptionsTests.options().menuEntries) { chosen.append($0) }
+        let options = CaptureToolbarOptionsTests.options(cameraOn: true)
+        let menu = CaptureToolbarOptionsMenu.make(options.menuEntries) { chosen.append($0) }
         // What AppKit does when an item is chosen (sending its action to its target).
         func choose(_ item: NSMenuItem) throws {
             let target = try #require(item.target as? CaptureToolbarMenuItem)
             #expect(item.action == #selector(CaptureToolbarMenuItem.fire(_:)))
             target.fire(item)
         }
-        try choose(try #require(menu.items.first { $0.title == "120 fps" }))
-        let camera = try #require(menu.items.first { $0.title == "Camera" }?.submenu)
-        try choose(try #require(camera.items.first { $0.title == "FaceTime HD Camera" }))
-        let expected: [CaptureToolbarOption] = [.frameRate(120), .camera("cam")]
+        let rates = try #require(menu.items.first { $0.title == "Frame Rate" }?.submenu)
+        try choose(try #require(rates.items.first { $0.title == "120 fps" }))
+        try choose(try #require(menu.items.first { $0.title == "FaceTime HD Camera" }))
+        try choose(try #require(menu.items.first { $0.title == "Clipboard" }))
+        let expected: [CaptureToolbarOption] = [.frameRate(120), .camera("cam"), .saveToClipboard]
         #expect(chosen == expected)
     }
 
@@ -717,7 +787,8 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
         let menu = CaptureToolbarOptionsMenu.make(CaptureToolbarOptionsTests.options().menuEntries) { _ in }
         let screenshot = CaptureToolbarOptionsTests.options(isRecording: false).menuEntries
         CaptureToolbarOptionsMenu.fill(menu, with: screenshot) { _ in }
-        let titles = menu.items.map(\.title)
-        #expect(titles == ["Timer", "None", "3 Seconds", "5 Seconds", "10 Seconds"])
+        let headers = menu.items.filter(\.isSectionHeader).map(\.title)
+        #expect(headers == ["Save to", "Timer", "Options"])
+        #expect(!menu.items.contains { $0.title == "Frame Rate" })
     }
 }

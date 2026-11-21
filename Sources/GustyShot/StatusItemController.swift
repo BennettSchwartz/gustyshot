@@ -116,6 +116,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         if recorder.isRecording {
             let stop = actionItem(.recordScreen, title: "Stop Recording", symbol: "stop.circle")
+            // ⌃⌘⎋ stops a recording, as on any Mac (registered while one runs).
+            let combo = HotkeyCenter.stopRecordingCombo
+            stop.keyEquivalent = combo.menuKeyEquivalent
+            stop.keyEquivalentModifierMask = combo.modifierFlags
+            stop.toolTip = nil
             stop.subtitle = Self.elapsedSubtitle(recorder.elapsed)
             stop.setAccessibilityLabel("Stop Recording, \(Self.format(recorder.elapsed)) recorded")
             menu.addItem(stop)

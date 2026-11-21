@@ -181,7 +181,7 @@ public enum HotkeyAction: String, CaseIterable, Codable, Sendable, Identifiable 
         case .captureText: "Capture Text"
         case .captureScrolling: "Capture Scrolling Area"
         case .selfTimer: "Capture Full Screen with Timer"
-        case .recordScreen: "Record Screen"
+        case .recordScreen: "Capture & Record Options"
         case .pinFromClipboard: "Pin Clipboard Image"
         case .openHistory: "Show History"
         }
@@ -196,7 +196,7 @@ public enum HotkeyAction: String, CaseIterable, Codable, Sendable, Identifiable 
         case .captureText: "text.viewfinder"
         case .captureScrolling: "arrow.up.and.down.text.horizontal"
         case .selfTimer: "timer"
-        case .recordScreen: "record.circle"
+        case .recordScreen: "camera.viewfinder"
         case .pinFromClipboard: "pin"
         case .openHistory: "clock.arrow.circlepath"
         }

@@ -73,8 +73,9 @@ See `docs/DESIGN.md` for the details.
   isn't part of the Command Line Tools, so `@State` doesn't compile there. Keep view state in an
   `ObservableObject` held with `@StateObject` or `@ObservedObject`. `@Observable` does compile.
 - **Capture exclusion.** Transient overlay windows must not show up in captures. Use
-  `FloatingPanel` or `CaptureExclusion.exclude`. The camera bubble (`CameraOverlay`) is the one
-  exception: it belongs in recordings, so it stays capturable.
+  `FloatingPanel` or `CaptureExclusion.exclude`. Pins (`PinPanel`) and the camera bubble
+  (`CameraOverlay`) are the exceptions: they're content the user means to capture, so they stay
+  capturable.
 - **Module boundaries.** Feature modules import only `GustyCore`. Cross-module calls go through the
   `AppRouter.shared` closures, which the app target wires in `AppDelegate`. Feature modules never
   import each other.

@@ -99,6 +99,40 @@ public final class HotkeyCenter: ObservableObject {
         guard !isSuspended, registered[action] != nil else { return }
         handler(action)
     }
+
+    // MARK: Stop recording
+
+    /// ⌃⌘⎋, the standard Mac shortcut for stopping a screen recording.
+    public static let stopRecordingCombo = KeyCombo(keyCode: UInt32(kVK_Escape),
+                                                    modifiers: UInt32(cmdKey) | UInt32(controlKey))
+
+    private var stopRecordingRef: EventHotKeyRef?
+    private var stopRecordingHandler: (() -> Void)?
+
+    /// Registers ⌃⌘⎋ to run `handler` while a recording runs; nil unregisters it. GustyShot holds the
+    /// combo only during its own recordings, so it never takes the key away from other apps otherwise.
+    public func setStopRecordingShortcut(_ handler: (() -> Void)?) {
+        if let ref = stopRecordingRef {
+            UnregisterEventHotKey(ref)
+            stopRecordingRef = nil
+        }
+        stopRecordingHandler = handler
+        guard handler != nil, isStarted else { return }
+        let combo = Self.stopRecordingCombo
+        let id = EventHotKeyID(signature: HotkeyIdentity.signature, id: HotkeyIdentity.stopRecordingID)
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(combo.keyCode, combo.modifiers, id, GetApplicationEventTarget(), 0, &ref)
+        if status == noErr, let ref {
+            stopRecordingRef = ref
+        } else {
+            log.notice("Stop-recording shortcut unavailable (status \(status, privacy: .public))")
+        }
+    }
+
+    fileprivate func fireStopRecording() {
+        guard stopRecordingRef != nil else { return }
+        stopRecordingHandler?()
+    }
 }
 
 /// Carbon callback for `kEventHotKeyPressed`. Runs on the main thread (application event target);
@@ -110,6 +144,10 @@ private let hotKeyEventHandler: EventHandlerUPP = { _, event, _ in
         event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
         nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID
     )
+    if status == noErr, hotKeyID.signature == HotkeyIdentity.signature, hotKeyID.id == HotkeyIdentity.stopRecordingID {
+        Task { @MainActor in HotkeyCenter.shared.fireStopRecording() }
+        return noErr
+    }
     guard status == noErr, hotKeyID.signature == HotkeyIdentity.signature,
           let action = HotkeyIdentity.action(for: hotKeyID.id) else {
         return OSStatus(eventNotHandledErr)

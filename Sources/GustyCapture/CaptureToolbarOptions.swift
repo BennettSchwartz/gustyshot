@@ -29,11 +29,9 @@ enum CaptureToolbarFrameRates {
 
 /// A microphone or camera in the Options menu.
 struct CaptureDeviceChoice: Equatable, Sendable {
-    /// `AVCaptureDevice.uniqueID`; nil for the system default.
-    let id: String?
+    /// `AVCaptureDevice.uniqueID`.
+    let id: String
     let name: String
-
-    static let systemDefault = CaptureDeviceChoice(id: nil, name: "Default")
 }
 
 /// Lists microphones and cameras. Listing opens no device and needs no permission.
@@ -49,34 +47,44 @@ enum CaptureDevices {
         connected(cameraTypes, mediaType: .video)
     }
 
+    /// The system's default microphone, which a recording uses when no other is chosen.
+    static func defaultMicrophone() -> String? {
+        AVCaptureDevice.default(for: .audio)?.uniqueID
+    }
+
+    /// The system's default camera, which the bubble uses when no other is chosen.
+    static func defaultCamera() -> String? {
+        AVCaptureDevice.default(for: .video)?.uniqueID
+    }
+
     private static func connected(_ types: [AVCaptureDevice.DeviceType], mediaType: AVMediaType) -> [CaptureDeviceChoice] {
         let discovery = AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: mediaType, position: .unspecified)
         return discovery.devices.map { CaptureDeviceChoice(id: $0.uniqueID, name: $0.localizedName) }
     }
 
-    /// A device menu: Default, then each connected device once, by name.
+    /// A device section: each connected device once, by name.
     static func menuChoices(connected: [CaptureDeviceChoice]) -> [CaptureDeviceChoice] {
         var seen: Set<String> = []
         var devices: [CaptureDeviceChoice] = []
-        for device in connected {
-            guard let id = device.id, seen.insert(id).inserted else { continue }
+        for device in connected where seen.insert(device.id).inserted {
             devices.append(device)
         }
-        devices.sort(by: precedes)
-        return [CaptureDeviceChoice.systemDefault] + devices
+        return devices.sorted(by: precedes)
     }
 
-    /// The device that gets the checkmark: the stored one while it's connected, else Default (which a
-    /// recording uses meanwhile). Nil means Default.
-    static func checked(stored: String?, connected: [CaptureDeviceChoice]) -> String? {
-        guard let stored, connected.contains(where: { $0.id == stored }) else { return nil }
-        return stored
+    /// The device that gets the checkmark: the stored one while it's connected, else the system
+    /// default (which a recording uses meanwhile), else the first one. Nil when none is connected.
+    static func checked(stored: String?, systemDefault: String?, connected: [CaptureDeviceChoice]) -> String? {
+        let ids = connected.map(\.id)
+        if let stored, ids.contains(stored) { return stored }
+        if let systemDefault, ids.contains(systemDefault) { return systemDefault }
+        return menuChoices(connected: connected).first?.id
     }
 
     private static func precedes(_ a: CaptureDeviceChoice, _ b: CaptureDeviceChoice) -> Bool {
         let order = a.name.localizedStandardCompare(b.name)
         if order != .orderedSame { return order == .orderedAscending }
-        return (a.id ?? "") < (b.id ?? "")
+        return a.id < b.id
     }
 }
 
@@ -84,18 +92,26 @@ enum CaptureDevices {
 
 /// A choice made in the Options menu.
 enum CaptureToolbarOption: Equatable {
+    /// Save captures to the save folder (instead of only copying them).
+    case saveToFolder
+    /// Copy captures to the clipboard (instead of saving them).
+    case saveToClipboard
+    /// Pick another save folder in a panel, then save there.
+    case chooseFolder
     case timer(CaptureToolbarTimer)
-    case frameRate(Int)
-    /// A microphone (nil: Default). Also turns the microphone on.
+    /// A microphone, or nil for None.
     case microphone(String?)
-    /// A camera (nil: Default). Also turns the camera on.
+    /// A camera, or nil for None.
     case camera(String?)
     case cameraSize(CameraBubbleSize)
-    /// Moves the camera bubble to a corner (an action, so never checked). Also turns the camera on.
+    /// Moves the camera bubble to a corner (an action, so never checked).
     case cameraPosition(CameraBubbleCorner)
-    case systemAudio(Bool)
+    case frameRate(Int)
+    case showThumbnail(Bool)
+    case rememberSelection(Bool)
     case showPointer(Bool)
-    case highlightClicks(Bool)
+    case showClicks(Bool)
+    case systemAudio(Bool)
 }
 
 /// One line of the Options menu.
@@ -106,84 +122,124 @@ enum CaptureToolbarMenuEntry: Equatable {
     case submenu(String, enabled: Bool, entries: [CaptureToolbarMenuEntry])
 }
 
-/// What the Options menu shows: the current settings, the screen's frame rate limit and the
-/// connected devices.
+/// What the Options menu shows: the current settings, the connected devices and the screen's frame
+/// rate limit.
 struct CaptureToolbarOptions: Equatable {
     var isRecording: Bool
+    /// The name of the folder captures save to.
+    var saveFolderName: String
+    var saves: Bool
+    var copies: Bool
     var timer: CaptureToolbarTimer
+    var microphoneOn: Bool
+    var microphones: [CaptureDeviceChoice]
+    var microphoneDevice: String?
+    var defaultMicrophone: String?
+    var cameraOn: Bool
+    var cameras: [CaptureDeviceChoice]
+    var cameraDevice: String?
+    var defaultCamera: String?
+    var cameraSize: CameraBubbleSize
     var frameRate: Int
     /// `NSScreen.maximumFramesPerSecond` of the screen a recording would cover.
     var screenMaximumFPS: Int
-    var microphones: [CaptureDeviceChoice]
-    var microphoneDevice: String?
-    var cameras: [CaptureDeviceChoice]
-    var cameraDevice: String?
-    var cameraSize: CameraBubbleSize
-    var systemAudio: Bool
+    var showThumbnail: Bool
+    var rememberSelection: Bool
+    /// Screenshots or recordings show the pointer, whichever the mode makes.
     var showPointer: Bool
-    var highlightClicks: Bool
+    var showClicks: Bool
+    var systemAudio: Bool
 
     /// The settings as they are now (from `Prefs`), with the toolbar's own state.
-    static func current(isRecording: Bool, timer: CaptureToolbarTimer, screenMaximumFPS: Int,
+    static func current(isRecording: Bool, timer: CaptureToolbarTimer, rememberSelection: Bool, screenMaximumFPS: Int,
                         microphones: [CaptureDeviceChoice], cameras: [CaptureDeviceChoice]) -> CaptureToolbarOptions {
         CaptureToolbarOptions(
             isRecording: isRecording,
+            saveFolderName: FileManager.default.displayName(atPath: SaveLocation.currentFolder().path),
+            saves: Prefs.afterCaptureSave,
+            copies: Prefs.afterCaptureCopyToClipboard,
             timer: timer,
-            frameRate: Prefs.recordFPS,
-            screenMaximumFPS: screenMaximumFPS,
+            microphoneOn: Prefs.recordMicrophone,
             microphones: microphones,
             microphoneDevice: Prefs.recordMicrophoneDevice,
+            defaultMicrophone: CaptureDevices.defaultMicrophone(),
+            cameraOn: Prefs.recordCamera,
             cameras: cameras,
             cameraDevice: Prefs.recordCameraDevice,
+            defaultCamera: CaptureDevices.defaultCamera(),
             cameraSize: Prefs.recordCameraSize,
-            systemAudio: Prefs.recordSystemAudio,
-            showPointer: Prefs.recordShowCursor,
-            highlightClicks: Prefs.recordShowClicks
+            frameRate: Prefs.recordFPS,
+            screenMaximumFPS: screenMaximumFPS,
+            showThumbnail: Prefs.afterCaptureShowQuickAccess,
+            rememberSelection: rememberSelection,
+            showPointer: isRecording ? Prefs.recordShowCursor : Prefs.showCursorInScreenshots,
+            showClicks: Prefs.recordShowClicks,
+            systemAudio: Prefs.recordSystemAudio
         )
     }
 
-    /// Timer in every mode; in the record modes also Frame Rate, then Recording (the microphone and
-    /// camera submenus and the recording toggles). Checkmarks mark the current choices.
+    /// The sections of the Mac's own screenshot toolbar: Save to, Timer, then in the record modes
+    /// Microphone and Camera, then Options. The record modes add the recording settings to Options.
+    /// Checkmarks mark the current choices.
     var menuEntries: [CaptureToolbarMenuEntry] {
-        var entries: [CaptureToolbarMenuEntry] = [.header("Timer")]
+        var entries: [CaptureToolbarMenuEntry] = [.header("Save to")]
+        entries.append(.item(saveFolderName, checked: saves, option: .saveToFolder))
+        entries.append(.item("Clipboard", checked: copies, option: .saveToClipboard))
+        entries.append(.item("Other Location…", checked: false, option: .chooseFolder))
+
+        entries.append(.separator)
+        entries.append(.header("Timer"))
         for choice in CaptureToolbarTimer.allCases {
             entries.append(.item(choice.title, checked: choice == timer, option: .timer(choice)))
         }
-        guard isRecording else { return entries }
 
-        entries.append(.separator)
-        entries.append(.header("Frame Rate"))
-        let rates = CaptureToolbarFrameRates.available(screenMaximum: screenMaximumFPS)
-        let checkedRate = CaptureToolbarFrameRates.checked(stored: frameRate, available: rates)
-        for rate in rates {
-            entries.append(.item(CaptureToolbarFrameRates.title(rate), checked: rate == checkedRate, option: .frameRate(rate)))
+        if isRecording {
+            entries.append(.separator)
+            entries.append(.header("Microphone"))
+            entries += deviceEntries(isOn: microphoneOn, devices: microphones, stored: microphoneDevice,
+                                     systemDefault: defaultMicrophone, option: CaptureToolbarOption.microphone)
+            entries.append(.separator)
+            entries.append(.header("Camera"))
+            entries += deviceEntries(isOn: cameraOn, devices: cameras, stored: cameraDevice,
+                                     systemDefault: defaultCamera, option: CaptureToolbarOption.camera)
         }
 
         entries.append(.separator)
-        entries.append(.header("Recording"))
-        entries.append(.submenu("Microphone", enabled: !microphones.isEmpty, entries: microphoneEntries))
-        entries.append(.submenu("Camera", enabled: !cameras.isEmpty, entries: cameraEntries))
-        entries.append(.item("System Audio", checked: systemAudio, option: .systemAudio(!systemAudio)))
-        entries.append(.item("Show Pointer", checked: showPointer, option: .showPointer(!showPointer)))
-        entries.append(.item("Highlight Clicks", checked: highlightClicks, option: .highlightClicks(!highlightClicks)))
+        entries.append(.header("Options"))
+        entries.append(.item("Show Floating Thumbnail", checked: showThumbnail, option: .showThumbnail(!showThumbnail)))
+        entries.append(.item("Remember Last Selection", checked: rememberSelection,
+                             option: .rememberSelection(!rememberSelection)))
+        entries.append(.item("Show Mouse Pointer", checked: showPointer, option: .showPointer(!showPointer)))
+        guard isRecording else { return entries }
+        entries.append(.item("Show Mouse Clicks", checked: showClicks, option: .showClicks(!showClicks)))
+        entries.append(.item("Record System Audio", checked: systemAudio, option: .systemAudio(!systemAudio)))
+        entries.append(.submenu("Frame Rate", enabled: true, entries: frameRateEntries))
+        entries.append(.submenu("Camera Bubble", enabled: cameraOn && !cameras.isEmpty, entries: bubbleEntries))
         return entries
     }
 
-    private var microphoneEntries: [CaptureToolbarMenuEntry] {
-        let checked = CaptureDevices.checked(stored: microphoneDevice, connected: microphones)
-        return CaptureDevices.menuChoices(connected: microphones).map { device in
-            .item(device.name, checked: device.id == checked, option: .microphone(device.id))
+    /// None, then each connected device. The checkmark is on None while it's off.
+    private func deviceEntries(isOn: Bool, devices: [CaptureDeviceChoice], stored: String?, systemDefault: String?,
+                               option: (String?) -> CaptureToolbarOption) -> [CaptureToolbarMenuEntry] {
+        let checked = isOn ? CaptureDevices.checked(stored: stored, systemDefault: systemDefault, connected: devices) : nil
+        var entries: [CaptureToolbarMenuEntry] = [.item("None", checked: !isOn || checked == nil, option: option(nil))]
+        for device in CaptureDevices.menuChoices(connected: devices) {
+            entries.append(.item(device.name, checked: device.id == checked, option: option(device.id)))
+        }
+        return entries
+    }
+
+    private var frameRateEntries: [CaptureToolbarMenuEntry] {
+        let rates = CaptureToolbarFrameRates.available(screenMaximum: screenMaximumFPS)
+        let checkedRate = CaptureToolbarFrameRates.checked(stored: frameRate, available: rates)
+        return rates.map { rate in
+            .item(CaptureToolbarFrameRates.title(rate), checked: rate == checkedRate, option: .frameRate(rate))
         }
     }
 
-    /// The cameras, then the bubble sizes, then the corners the bubble can move to.
-    private var cameraEntries: [CaptureToolbarMenuEntry] {
-        let checked = CaptureDevices.checked(stored: cameraDevice, connected: cameras)
-        var entries: [CaptureToolbarMenuEntry] = CaptureDevices.menuChoices(connected: cameras).map { device in
-            .item(device.name, checked: device.id == checked, option: .camera(device.id))
-        }
-        entries.append(.separator)
-        entries.append(.header("Size"))
+    /// The bubble's sizes, then the corners it can move to.
+    private var bubbleEntries: [CaptureToolbarMenuEntry] {
+        var entries: [CaptureToolbarMenuEntry] = [.header("Size")]
         for size in CameraBubbleSize.allCases {
             entries.append(.item(size.displayName, checked: size == cameraSize, option: .cameraSize(size)))
         }
