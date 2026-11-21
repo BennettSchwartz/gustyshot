@@ -263,7 +263,16 @@ private func combo(_ key: Int, _ modifiers: UInt32) -> KeyCombo {
 
     @Test func recordingHidesStaleWarnings() {
         let messages = ShortcutRules.messages(combo: area, note: .rejected(.needsModifier), isRecording: true, registrationFailed: true, systemConflict: .other)
-        #expect(messages.map(\.kind) == [.recording, .rejected])
+        #expect(messages.map(\.kind) == [.rejected])
+    }
+
+    @Test func messagesStayShort() {
+        let screenshot = ShortcutRules.messages(combo: combo(kVK_ANSI_4, cmdShift), note: nil, isRecording: false, registrationFailed: true, systemConflict: .screenshot)
+        let other = ShortcutRules.messages(combo: area, note: nil, isRecording: false, registrationFailed: false, systemConflict: .other)
+        for message in screenshot + other {
+            #expect(!message.text.contains("—"), "\(message.text)")
+            #expect(!message.text.contains("System Settings"), "\(message.text)")
+        }
     }
 
     @Test func unboundRowsNeverWarnAboutRegistration() {

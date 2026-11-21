@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import GustyCore
@@ -149,5 +150,17 @@ import Testing
         #expect(model.hint.text.contains("display changed"))
         model.status = .finishing
         #expect(!model.canFinish)
+    }
+
+    @Test func statusLinesAreShortAndTheirSymbolsExist() {
+        let model = ScrollCaptureModel()
+        let all: [ScrollCaptureModel.Status] = [.starting, .capturing, .scrolledBack, .lostTrack, .stopped, .displayChanged, .finishing]
+        for status in all {
+            model.status = status
+            let hint = model.hint
+            #expect(NSImage(systemSymbolName: hint.symbol, accessibilityDescription: nil) != nil, "\(hint.symbol)")
+            #expect(hint.text.count <= 40, "\(hint.text)")
+            #expect(!hint.text.contains("Click"), "\(hint.text)")
+        }
     }
 }

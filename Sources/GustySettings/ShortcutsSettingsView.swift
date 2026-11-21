@@ -98,18 +98,14 @@ struct ShortcutsSettingsView: View {
                     } else {
                         Button("Use These Shortcuts") { StandardShortcuts.apply(); model.reload() }
                             .disabled(system.state == .on)
-                            .help(system.state == .on
-                                  ? "Turn off the macOS Screenshot shortcuts first"
-                                  : "Use \(StandardShortcuts.displayList) for GustyShot")
+                            .help(system.state == .on ? "Turn off the macOS Screenshot shortcuts first" : "")
                     }
                 } label: {
                     Text("Use \(StandardShortcuts.displayList)")
-                    Text("Full screen, area and recording, like the built-in Screenshot tool.")
                 }
                 if system.state != .off {
                     LabeledContent {
                         Button("Open Keyboard Settings") { system.openKeyboardSettings() }
-                            .help("Open System Settings › Keyboard")
                     } label: {
                         Label {
                             Text(system.state == .on ? "macOS is using these shortcuts" : "Check the macOS Screenshot shortcuts")
@@ -130,10 +126,6 @@ struct ShortcutsSettingsView: View {
                 }
             } header: {
                 Text("Global Shortcuts")
-            } footer: {
-                Text("These work from any app. GustyShot only learns when one of its own shortcuts is pressed — it can’t see anything else you type.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             }
 
             Section {
@@ -141,7 +133,6 @@ struct ShortcutsSettingsView: View {
                     Spacer()
                     Button("Restore Defaults") { model.restoreDefaults() }
                         .disabled(!model.hasCustomBindings)
-                        .help("Use GustyShot’s original shortcuts")
                 }
             }
         }

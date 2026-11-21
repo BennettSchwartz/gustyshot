@@ -317,21 +317,12 @@ enum HistoryText {
         formatter.locale = locale
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
-        return "\(kindName(for: item)) — \(formatter.string(from: item.date))"
+        return "\(kindName(for: item)), \(formatter.string(from: item.date))"
     }
 
     /// Base name (no extension) for exported / dragged files, from the user's template.
     static func exportBaseName(for item: HistoryItem, template: String) -> String {
         FileNamer.baseName(template: template, date: item.date, kind: item.kind)
-    }
-
-    /// Empty-state explanation including the retention period (0 = forever).
-    static func retentionDescription(days: Int) -> String {
-        switch days {
-        case ..<1: "Captures are kept until you delete them."
-        case 1: "Captures are kept for 1 day."
-        default: "Captures are kept for \(days) days."
-        }
     }
 
     /// "1 Capture", "12 Captures".
@@ -353,11 +344,11 @@ enum HistoryText {
         let message: String
         switch (count, unsaved) {
         case (1, 0):
-            message = "It’ll be removed from GustyShot’s history on this Mac. The file you saved isn’t affected."
+            message = "The file you saved isn’t affected."
         case (1, _):
             message = "This capture was never saved to a file, so it will be gone for good. You can’t undo this action."
         case (_, 0):
-            message = "They’ll be removed from GustyShot’s history on this Mac. Files you saved aren’t affected."
+            message = "Files you saved aren’t affected."
         case (_, count):
             message = "These captures were never saved to files, so they will be gone for good. You can’t undo this action."
         case (_, 1):

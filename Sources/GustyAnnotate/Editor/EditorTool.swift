@@ -56,23 +56,9 @@ enum EditorTool: String, CaseIterable {
         }
     }
 
-    /// Tooltip, e.g. "Arrow (A) — drag to point at something".
+    /// Tooltip: the name and its key, e.g. "Arrow (A)".
     var help: String {
-        let key = String(shortcut).uppercased()
-        switch self {
-        case .select: return "Select (\(key)) — click to select, drag to move; hold ⌘ to do this with any tool"
-        case .arrow: return "Arrow (\(key)) — drag to draw; Shift snaps to 45°"
-        case .line: return "Line (\(key)) — drag to draw; Shift snaps to 45°"
-        case .rectangle: return "Rectangle (\(key)) — drag to draw; Shift makes a square"
-        case .ellipse: return "Ellipse (\(key)) — drag to draw; Shift makes a circle"
-        case .pen: return "Pen (\(key)) — draw freehand; Shift draws a straight line"
-        case .highlighter: return "Highlighter (\(key)) — mark text; Shift draws a straight line"
-        case .text: return "Text (\(key)) — click to type"
-        case .step: return "Step (\(key)) — click to place the next number"
-        case .redact: return "Redact (\(key)) — pixelate or blur an area"
-        case .spotlight: return "Spotlight (\(key)) — dim everything except an area"
-        case .crop: return "Crop (\(key)) — Return applies, Esc cancels"
-        }
+        "\(name) (\(String(shortcut).uppercased()))"
     }
 
     static func forShortcut(_ c: Character) -> EditorTool? {

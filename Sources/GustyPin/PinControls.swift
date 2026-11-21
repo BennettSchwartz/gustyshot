@@ -31,10 +31,10 @@ enum PinAction: CaseIterable, Identifiable {
 
     func help(locked: Bool) -> String {
         switch self {
-        case .close: "Close this pin (⌘W)"
-        case .copy: "Copy the image (⌘C)"
-        case .annotate: "Open in the annotation editor"
-        case .toggleLock: locked ? "Allow this pin to be moved" : "Keep this pin from being moved"
+        case .close: "Close (⌘W)"
+        case .copy: "Copy (⌘C)"
+        case .annotate: "Annotate"
+        case .toggleLock: locked ? "Unlock Position" : "Lock Position"
         }
     }
 }

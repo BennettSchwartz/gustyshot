@@ -156,7 +156,6 @@ final class FrozenPickerSession: OverlayEventHandler {
     private let windows: [WindowCandidate]
     private let showMagnifier: Bool
     private let activation = ActivationGuard()
-    private let hint = HintPresenter()
 
     private var overlays: [(window: OverlayWindow, view: FrozenOverlayView)] = []
     private var continuation: CheckedContinuation<Outcome, Never>?
@@ -197,7 +196,7 @@ final class FrozenPickerSession: OverlayEventHandler {
             let view = FrozenOverlayView(screenIndex: i, snapshot: snapshot)
             view.handler = self
             view.setAccessibilityLabel(windowMode ? "Window capture" : "Area capture")
-            view.setAccessibilityHelp(hints().map(\.spoken).joined(separator: ". "))
+            view.setAccessibilityHelp(spokenHelp)
             window.contentView = view
             window.initialFirstResponder = view
             overlays.append((window, view))
@@ -217,8 +216,8 @@ final class FrozenPickerSession: OverlayEventHandler {
         observe()
         updateHover()
         render()
-        showHint(on: active)
-        announceForAccessibility(hints().map(\.spoken).joined(separator: ". "))
+        // Nothing is shown on screen; VoiceOver users hear the keys once.
+        announceForAccessibility(spokenHelp)
     }
 
     private func observe() {
@@ -251,7 +250,6 @@ final class FrozenPickerSession: OverlayEventHandler {
         self.continuation = nil
         observers.forEach { NotificationCenter.default.removeObserver($0); NSWorkspace.shared.notificationCenter.removeObserver($0) }
         observers.removeAll()
-        hint.tearDown()
         for overlay in overlays {
             overlay.view.handler = nil
             overlay.window.orderOut(nil)
@@ -277,27 +275,24 @@ final class FrozenPickerSession: OverlayEventHandler {
         await activation.restore(awaitingRedrawOf: window.ownerPID)
     }
 
-    // MARK: Hints
+    // MARK: VoiceOver help
 
-    private func hints() -> [OverlayHint] {
-        switch (mode, windowMode) {
-        case (.window, _):
-            return [.click("Click a window to capture it"), .nextWindow, .escape]
-        case (.areaOrWindow, true):
-            return [.click("Click a window to capture it"), .nextWindow, .key("Space", "Area"), .escape]
-        case (.areaOrWindow, false):
-            return [.drag("Drag to capture an area"), .key("Space", "Window"), .escape]
-        case (.area, _):
-            return [.drag("Drag to capture an area"), .key("Space", "Hold to move"), .escape]
-        }
+    /// The keys for the current mode, for VoiceOver only (the picker shows no hints on screen).
+    private var spokenHelp: String {
+        Self.spokenHelp(mode: mode, windowMode: windowMode)
     }
 
-    private func showHint(on index: Int) {
-        guard overlays.indices.contains(index) else { return }
-        let view = overlays[index].view
-        let screen = snapshots[index].screen
-        let inset = screen.visibleFrame.minY - screen.frame.minY + 28
-        hint.show(hints(), in: view, bottomInset: inset)
+    static func spokenHelp(mode: CaptureSelection.Mode, windowMode: Bool) -> String {
+        switch (mode, windowMode) {
+        case (.window, _):
+            return "Click a window, or press Tab to choose one and Return to capture it. Escape cancels."
+        case (.areaOrWindow, true):
+            return "Click a window, or press Tab and Return. Space switches to area. Escape cancels."
+        case (.areaOrWindow, false):
+            return "Drag to select an area, or press Return and use the arrow keys. Space switches to window. Escape cancels."
+        case (.area, _):
+            return "Drag to select an area, or press Return and use the arrow keys. Hold Space to move it. Escape cancels."
+        }
     }
 
     // MARK: Geometry helpers
@@ -366,7 +361,6 @@ final class FrozenPickerSession: OverlayEventHandler {
         let b = bounds(of: d.screenIndex)
         if !d.isActive, SelectionMath.exceedsClickThreshold(from: d.origin, to: p) {
             d.isActive = true
-            hint.hide(animated: true)
         }
         if let move = d.move {
             let delta = CGPoint(x: p.x - move.pointer.x, y: p.y - move.pointer.y)
@@ -412,15 +406,12 @@ final class FrozenPickerSession: OverlayEventHandler {
         windowMode.toggle()
         updateHover()
         render()
-        showHint(on: activeIndex(for: pointer))
-        let help = hints().map(\.spoken).joined(separator: ". ")
+        let help = spokenHelp
         for overlay in overlays {
             overlay.view.setAccessibilityLabel(windowMode ? "Window capture" : "Area capture")
             overlay.view.setAccessibilityHelp(help)
         }
-        announceForAccessibility(windowMode
-            ? "Window mode. Click a window to capture it, or press Tab to choose one."
-            : "Area mode. Drag to capture an area.")
+        announceForAccessibility(windowMode ? "Window mode. Tab chooses a window." : "Area mode")
     }
 
     // MARK: OverlayEventHandler
@@ -536,8 +527,7 @@ final class FrozenPickerSession: OverlayEventHandler {
         let index = activeIndex(for: pointer)
         drag = DragState(screenIndex: index, anchor: pointer, current: pointer, origin: pointer,
                          isActive: true, isKeyboard: true, move: nil)
-        hint.hide(animated: true)
-        announceForAccessibility("Selection started. Use the arrow keys to size it, then press Return.")
+        announceForAccessibility("Selection started. Arrow keys resize, Return captures.")
         render()
     }
 
@@ -563,7 +553,7 @@ final class FrozenPickerSession: OverlayEventHandler {
         var message = WindowListFilter.spokenDescription(for: stop.window)
         if !didExplainTabSelection {
             didExplainTabSelection = true
-            message += ". Press Return to capture it."
+            message += ". Return captures it."
         }
         announceForAccessibility(message)
     }

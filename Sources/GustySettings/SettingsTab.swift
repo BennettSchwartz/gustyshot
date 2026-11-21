@@ -32,16 +32,4 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
         case .about: "info.circle"
         }
     }
-
-    /// Tooltip for the toolbar item.
-    var helpText: String {
-        switch self {
-        case .general: "Startup, sounds and what happens after a capture"
-        case .capture: "Where and how screenshots are saved"
-        case .shortcuts: "Global keyboard shortcuts"
-        case .recording: "Screen recording options"
-        case .privacy: "Permissions, history and how GustyShot protects your privacy"
-        case .about: "Version and license"
-        }
-    }
 }

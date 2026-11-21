@@ -3,7 +3,7 @@ import Combine
 import GustyCore
 import SwiftUI
 
-/// First-run welcome: three short steps — hello, Screen Recording, shortcuts — in a translucent
+/// First-run welcome: three short steps (hello, Screen Recording, shortcuts) in a translucent
 /// Liquid Glass window. One idea and one primary button per step; everything else lives in Settings.
 @MainActor
 public enum OnboardingWindow {
@@ -248,10 +248,6 @@ struct OnboardingView: View {
                 .padding(.bottom, 8)
                 .accessibilityHidden(true)
             heading("Welcome to GustyShot")
-            Text("Screenshots and recordings that never leave your Mac.")
-                .font(.title3)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
         }
     }
 
@@ -261,20 +257,20 @@ struct OnboardingView: View {
             StepSymbol(name: access.isGranted ? "checkmark.circle.fill" : "rectangle.dashed.badge.record",
                        color: access.isGranted ? .green : .accentColor)
             heading(access.isGranted ? "Screen Recording Is On" : "Allow Screen Recording")
-            Text(access.isGranted
-                 ? "You’re all set."
-                 : "GustyShot needs Screen Recording to take screenshots and recordings. Nothing leaves your Mac.")
-                .font(.title3)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            if !access.isGranted {
+                // The one plain statement on this step: why it's needed, and that nothing leaves.
+                Text("Needed to capture your screen. Nothing leaves your Mac.")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !access.isGranted && access.hasRequested {
                 HStack(spacing: 8) {
                     Text("Turned it on? macOS needs GustyShot to reopen.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Button("Quit & Reopen") { AppRelauncher.relaunch() }
-                        .help("Quit GustyShot and open it again so macOS applies the permission")
                 }
                 .padding(.top, 4)
             }
@@ -315,7 +311,6 @@ struct OnboardingView: View {
                 Button("Open Keyboard Settings") { system.openKeyboardSettings() }
                     .buttonStyle(.link)
                     .font(.callout)
-                    .help("Open System Settings › Keyboard")
             }
         case .off:
             StatusLine(symbol: "checkmark.circle.fill",
@@ -347,15 +342,12 @@ struct OnboardingView: View {
                     // First press shows macOS's own prompt; after that, the prompt won't appear
                     // again, so go straight to the right pane of System Settings.
                     primary(access.hasRequested ? "Open System Settings" : "Continue") { access.request() }
-                        .help(access.hasRequested ? "Open Privacy & Security › Screen & System Audio Recording"
-                                                  : "Ask macOS for Screen Recording access")
                 }
             case .shortcuts:
                 switch system.state {
                 case .on:
                     secondary(standardApplied ? "Done" : "Keep Current Shortcuts", action: onFinish)
                     primary("Open Keyboard Settings") { system.openKeyboardSettings() }
-                        .help("Open System Settings › Keyboard")
                 case .off, .unknown:
                     if standardApplied {
                         primary("Done", action: onFinish)
@@ -365,7 +357,6 @@ struct OnboardingView: View {
                             StandardShortcuts.apply(announce: false)
                             onFinish()
                         }
-                        .help("Use \(StandardShortcuts.displayList) for GustyShot")
                     }
                 }
             }

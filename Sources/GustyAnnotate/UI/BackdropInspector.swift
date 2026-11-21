@@ -9,9 +9,6 @@ struct BackdropInspector: View {
         Form {
             Section {
                 Toggle("Show backdrop", isOn: binding(\.isEnabled, key: "enabled", enables: false))
-            } footer: {
-                Text("Frames the image on a background — handy for sharing.")
-                    .foregroundStyle(.secondary)
             }
 
             Section("Background") {
@@ -58,7 +55,6 @@ struct BackdropInspector: View {
                         settings.isEnabled = enabled
                     }
                 }
-                .help("Go back to the standard backdrop look")
             }
         }
         .formStyle(.grouped)

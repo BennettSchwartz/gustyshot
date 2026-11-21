@@ -61,7 +61,7 @@ enum EditorCommands {
 }
 
 /// Toolbar button that starts a file drag of the finished image, for dropping into Mail,
-/// Messages, Slack, the Finder… A plain click explains what it's for.
+/// Messages, the Finder… A plain click does nothing.
 @MainActor
 final class DragOutButton: NSButton, NSDraggingSource {
     var fileProvider: (() -> URL?)?
@@ -74,11 +74,9 @@ final class DragOutButton: NSButton, NSDraggingSource {
         setButtonType(.momentaryPushIn)
         imagePosition = .imageOnly
         image = NSImage(systemSymbolName: "rectangle.and.hand.point.up.left", accessibilityDescription: "Drag Image")
-        toolTip = "Drag the image into another app or the Finder"
+        toolTip = "Drag Image"
         setAccessibilityLabel("Drag Image")
-        setAccessibilityHelp("Drag this button into another app to drop the image as a PNG file. To share without dragging, use Share or Copy.")
-        target = self
-        action = #selector(explain)
+        setAccessibilityHelp("Drag into another app to drop the image as a PNG file. Share and Copy also work.")
     }
 
     @available(*, unavailable)
@@ -102,7 +100,6 @@ final class DragOutButton: NSButton, NSDraggingSource {
         while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
             if next.type == .leftMouseUp {
                 highlight(false)
-                if bounds.contains(convert(next.locationInWindow, from: nil)) { sendAction(action, to: target) }
                 return
             }
             let p = next.locationInWindow
@@ -127,10 +124,6 @@ final class DragOutButton: NSButton, NSDraggingSource {
         item.setDraggingFrame(NSRect(x: origin.x - size.width / 2, y: origin.y - size.height / 2, width: size.width, height: size.height), contents: preview)
         let session = beginDraggingSession(with: [item], event: event, source: self)
         session.animatesToStartingPositionsOnCancelOrFail = true
-    }
-
-    @objc private func explain() {
-        Toast.show("Drag this button into another app to drop the image", symbol: "hand.point.up.left")
     }
 
     nonisolated func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {

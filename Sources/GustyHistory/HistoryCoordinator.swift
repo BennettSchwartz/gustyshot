@@ -361,7 +361,7 @@ final class HistoryCoordinator {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Clear Capture History?"
-        alert.informativeText = "This permanently removes \(count == 1 ? "1 capture" : "all \(count) captures") from GustyShot’s history on this Mac. Files you saved to your captures folder aren’t affected."
+        alert.informativeText = "This permanently removes \(count == 1 ? "1 capture" : "all \(count) captures") from history. Files you saved aren’t affected."
         let clear = alert.addButton(withTitle: "Clear History")
         clear.hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")

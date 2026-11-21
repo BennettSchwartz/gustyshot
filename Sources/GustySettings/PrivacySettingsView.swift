@@ -2,8 +2,8 @@ import AppKit
 import GustyCore
 import SwiftUI
 
-/// Privacy: a plain-language account of what GustyShot can and can't do, live permission status,
-/// history controls and how to verify it all.
+/// Privacy: one plain statement with the sandbox and network status macOS enforces, live
+/// permission status and history controls.
 struct PrivacySettingsView: View {
     @ObservedObject var history: HistoryStore
     @ObservedObject var screenAccess: ScreenRecordingAccessModel
@@ -17,35 +17,29 @@ struct PrivacySettingsView: View {
 
     var body: some View {
         Form {
-            promisesSection
+            statusSection
             permissionsSection
             historySection
-            verifySection
         }
         .formStyle(.grouped)
     }
 
-    // MARK: Promises
+    // MARK: Status
 
-    private var promisesSection: some View {
+    /// The one plain statement, backed by what this copy's code signature actually says.
+    private var statusSection: some View {
         Section {
-            FactRow(
-                symbol: "lock.shield",
-                title: "Runs in the App Sandbox",
-                detail: "It can only use your Pictures folder, folders you pick, and its own storage."
-            )
-            FactRow(
-                symbol: "network.slash",
-                title: "No network access at all",
-                detail: "It has no network entitlement, so macOS blocks every connection."
-            )
-            FactRow(
-                symbol: "eye.slash",
-                title: "No analytics, accounts or auto-updates",
-                detail: "Nothing to sign in to and nothing that reports back."
-            )
-        } header: {
-            Text("Your Screen Stays Yours")
+            Text("GustyShot has no network access. Nothing leaves this Mac.")
+            LabeledContent("App Sandbox") {
+                StatusLabel(text: sandboxed ? "On" : "Off (development build)", tone: sandboxed ? .good : .attention)
+            }
+            LabeledContent("Network") {
+                switch network {
+                case .blockedBySandbox: StatusLabel(text: "Blocked", tone: .good)
+                case .notSandboxed: StatusLabel(text: "Not blocked", tone: .attention)
+                case .allowed: StatusLabel(text: "Allowed", tone: .attention)
+                }
+            }
         }
     }
 
@@ -61,11 +55,9 @@ struct PrivacySettingsView: View {
                     )
                     Button("Open System Settings…") { screenAccess.openSettings() }
                         .controlSize(.small)
-                        .help("Open Privacy & Security › Screen & System Audio Recording")
                 }
             } label: {
                 Text("Screen & System Audio Recording")
-                Text("The only permission GustyShot needs.")
             }
 
             LabeledContent {
@@ -75,14 +67,6 @@ struct PrivacySettingsView: View {
                 )
             } label: {
                 Text("Microphone")
-                Text("Only while recording with “Record microphone” on.")
-            }
-
-            LabeledContent {
-                StatusLabel(text: "Never requested", tone: .good)
-            } label: {
-                Text("Accessibility & Input Monitoring")
-                Text("Shortcuts need no permission. GustyShot can’t read your typing.")
             }
         } header: {
             Text("Permissions")
@@ -93,61 +77,25 @@ struct PrivacySettingsView: View {
 
     private var historySection: some View {
         Section {
-            Toggle(isOn: $historyEnabled) {
-                Text("Keep capture history")
-                Text("A private copy that stays on this Mac. Files you saved elsewhere are never touched.")
-            }
-            .help("Keep a private copy of recent captures so you can find them again")
+            Toggle("Keep capture history", isOn: $historyEnabled)
             Picker("Keep captures for", selection: $retentionDays) {
                 ForEach(SettingsFormat.retentionOptions(including: retentionDays), id: \.self) { days in
                     Text(SettingsFormat.retentionLabel(days)).tag(days)
                 }
             }
             .disabled(!historyEnabled)
-            .help("Older captures are removed automatically")
 
             HStack(spacing: 8) {
-                Text(SettingsFormat.captureCount(history.items.count) + " on this Mac")
+                Text(SettingsFormat.captureCount(history.items.count))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button("Show in Finder") { showHistoryFolder() }
-                    .help("Open the folder where history is kept")
                 Button("Clear History…", role: .destructive) { confirmClearHistory() }
                     .disabled(history.items.isEmpty)
-                    .help("Delete every capture in history")
             }
         } header: {
             Text("History")
-        }
-    }
-
-    // MARK: Verify
-
-    private var verifySection: some View {
-        Section {
-            LabeledContent {
-                VStack(alignment: .trailing, spacing: 6) {
-                    StatusLabel(
-                        text: sandboxed ? "App Sandbox on" : "App Sandbox off (development build)",
-                        tone: sandboxed ? .good : .attention
-                    )
-                    switch network {
-                    case .blockedBySandbox: StatusLabel(text: "Network blocked", tone: .good)
-                    case .notSandboxed: StatusLabel(text: "Network not blocked", tone: .attention)
-                    case .allowed: StatusLabel(text: "Network allowed", tone: .attention)
-                    }
-                }
-            } label: {
-                Text("Enforced by macOS")
-                Text("Read live from this copy’s code signature.")
-            }
-        } header: {
-            Text("Verify It Yourself")
-        } footer: {
-            Text("GustyShot is open source. Build it yourself and run “make verify-privacy” to list the entitlements macOS enforces and scan the app for networking code.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -166,7 +114,7 @@ struct PrivacySettingsView: View {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Clear Capture History?"
-        alert.informativeText = "This permanently deletes GustyShot’s copies of \(SettingsFormat.captureCount(count).lowercased()). Screenshots and recordings you saved to a folder aren’t affected."
+        alert.informativeText = "This permanently deletes \(SettingsFormat.captureCount(count).lowercased()) from history. Files you saved aren’t affected."
         let clear = alert.addButton(withTitle: "Clear History")
         clear.hasDestructiveAction = true
         clear.keyEquivalent = ""

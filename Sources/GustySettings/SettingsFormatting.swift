@@ -104,8 +104,8 @@ enum SettingsFormat {
     static func afterCaptureNote(showThumbnail: Bool, copy: Bool, save: Bool, openEditor: Bool, historyEnabled: Bool) -> String? {
         guard !showThumbnail, !copy, !save, !openEditor else { return nil }
         return historyEnabled
-            ? "With these options and the thumbnail off, captures only appear in Capture History."
-            : "With these options, the thumbnail and history all off, captures aren’t kept anywhere."
+            ? "Captures only appear in Capture History."
+            : "Captures aren’t kept anywhere."
     }
 
     static func captureCount(_ n: Int) -> String {
@@ -144,7 +144,7 @@ enum NetworkStatus: Equatable, Sendable {
 /// An inline note under a shortcut row.
 struct ShortcutRowMessage: Identifiable, Equatable, Sendable {
     enum Style: Equatable, Sendable { case info, warning }
-    enum Kind: Equatable, Sendable { case rejected, moved, failed, systemScreenshot, systemOther, recording }
+    enum Kind: Equatable, Sendable { case rejected, moved, failed, systemScreenshot, systemOther }
 
     var kind: Kind
     var style: Style
@@ -172,9 +172,6 @@ extension ShortcutRules {
         systemConflict: SystemShortcutConflict?
     ) -> [ShortcutRowMessage] {
         var out: [ShortcutRowMessage] = []
-        if isRecording {
-            out.append(.init(kind: .recording, style: .info, text: "Type the new shortcut. Esc cancels, Delete removes it."))
-        }
         switch note {
         case .rejected(let reason):
             out.append(.init(kind: .rejected, style: .warning, text: reason.message))
@@ -187,19 +184,19 @@ extension ShortcutRules {
             break
         }
         if let combo, registrationFailed, !isRecording {
-            out.append(.init(kind: .failed, style: .warning, text: "Another app is using \(combo.displayString). Choose a different shortcut."))
+            out.append(.init(kind: .failed, style: .warning, text: "Another app is using \(combo.displayString)."))
         }
         if let combo, let conflict = systemConflict, !isRecording {
             switch conflict {
             case .screenshot:
                 out.append(.init(
                     kind: .systemScreenshot, style: .warning,
-                    text: "macOS Screenshot also uses \(combo.displayString). To use it here, turn it off in System Settings › Keyboard › Keyboard Shortcuts › Screenshots."
+                    text: "macOS Screenshot also uses \(combo.displayString). Turn it off in Keyboard Shortcuts › Screenshots."
                 ))
             case .other:
                 out.append(.init(
                     kind: .systemOther, style: .warning,
-                    text: "macOS also uses \(combo.displayString). You can change it in System Settings › Keyboard › Keyboard Shortcuts."
+                    text: "macOS also uses \(combo.displayString)."
                 ))
             }
         }

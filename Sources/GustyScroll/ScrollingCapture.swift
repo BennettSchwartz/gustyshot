@@ -130,7 +130,7 @@ final class ScrollCaptureController {
         model.onDone = { [weak self] in self?.done() }
         showWindows()
         observeScreens()
-        announceForAccessibility("Scrolling capture started. Scroll down slowly, then press Return when you're done.")
+        announceForAccessibility("Scrolling capture. Scroll down slowly, then press Return.")
         loop = Task { [weak self] in await self?.captureLoop() }
     }
 

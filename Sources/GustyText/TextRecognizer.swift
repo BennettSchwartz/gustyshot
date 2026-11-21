@@ -85,7 +85,7 @@ public enum TextRecognizer {
         // Don't report "no text" when recognition actually failed, unless codes were found.
         if !textSucceeded, codes.isEmpty, let textFailure {
             log.error("Text recognition failed: \(textFailure.localizedDescription, privacy: .public)")
-            throw GustyError.failed("Couldn’t recognize text in this image. Please try again.")
+            throw GustyError.failed("Couldn’t recognize text in this image.")
         }
         let aspectRatio = CGFloat(source.width) / CGFloat(max(source.height, 1))
         return Result(text: ReadingOrder.compose(fragments, aspectRatio: aspectRatio), barcodes: orderedPayloads(codes))

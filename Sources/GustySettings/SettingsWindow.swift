@@ -59,7 +59,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             let item = NSTabViewItem(viewController: pane)
             item.identifier = tab.rawValue
             item.label = tab.title
-            item.toolTip = tab.helpText
             item.image = NSImage(systemSymbolName: tab.symbolName, accessibilityDescription: tab.title)
             tabController.addTabViewItem(item)
         }

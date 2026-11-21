@@ -3,7 +3,7 @@ import GustyCore
 import SwiftUI
 
 // Supporting views for the welcome flow. Motion here only ever reports a change (the step
-// changed, a permission was granted, a setting flipped) — nothing loops or decorates — and it
+// changed, a permission was granted, a setting flipped); nothing loops or decorates, and it
 // collapses to instant changes when Reduce Motion is on.
 
 /// Lets snapshot tests render without animation.
@@ -43,23 +43,19 @@ enum MenuBarHint {
     private static var popover: NSPopover?
     private static var generation = 0
 
+    /// GustyShot has no Dock icon, so this is the one pointer to where it went.
     static func showWhereAppLives() {
-        let area = Prefs.hotkey(for: .captureArea)
-        show(
-            message: "GustyShot is in the menu bar",
-            detail: area.map { "Press \($0.displayString) to capture an area." },
-            spoken: "GustyShot is in the menu bar." + (area.map { " Press \($0.spokenDescription) to capture an area." } ?? "")
-        )
+        show(message: "GustyShot is in the menu bar")
     }
 
-    static func show(message: String, detail: String?, spoken: String) {
+    static func show(message: String) {
         popover?.close()
         guard let button = AppRouter.shared.statusItemButton() else {
             // The icon is hidden (e.g. behind the notch): say where to look instead.
             Toast.show(message, symbol: "menubar.arrow.up.rectangle", duration: 4)
             return
         }
-        let host = NSHostingController(rootView: MenuBarHintView(message: message, detail: detail))
+        let host = NSHostingController(rootView: MenuBarHintView(message: message))
         host.sizingOptions = .preferredContentSize
         let pop = NSPopover()
         pop.behavior = .transient
@@ -67,7 +63,7 @@ enum MenuBarHint {
         pop.contentViewController = host
         pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover = pop
-        announceForAccessibility(spoken)
+        announceForAccessibility(message)
 
         generation += 1
         let mine = generation
@@ -81,17 +77,11 @@ enum MenuBarHint {
 
 private struct MenuBarHintView: View {
     let message: String
-    let detail: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(message).font(.headline)
-            if let detail {
-                Text(detail).font(.callout).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .combine)
+        Text(message)
+            .font(.headline)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
     }
 }

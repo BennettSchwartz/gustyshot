@@ -17,9 +17,6 @@ struct StyleBar: View {
                 if !controls.isEmpty {
                     StyleControlsBar(model: model, subject: subject, controls: controls)
                         .transition(transition)
-                } else if subject.kind == .spotlight, !subject.isSelection {
-                    HintBar(text: "Drag around what matters — everything else dims.")
-                        .transition(transition)
                 }
             }
         }
@@ -63,7 +60,7 @@ private struct StyleControlsBar: View {
                     .toggleStyle(.button)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
-                    .help(subject.style.filled ? "Filled — click for an outline" : "Outline — click to fill (a filled rectangle hides what's under it)")
+                    .help("Fill")
                     .accessibilityLabel("Fill")
                 }
                 if controls.contains(.fontSize) || controls.contains(.badgeSize) {
@@ -81,7 +78,7 @@ private struct StyleControlsBar: View {
                     .toggleStyle(.button)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
-                    .help(subject.style.filled ? "Remove the text background" : "Put the text on a rounded background")
+                    .help("Text background")
                     .accessibilityLabel("Text background")
                 }
                 if controls.contains(.redactionMode) {
@@ -92,7 +89,7 @@ private struct StyleControlsBar: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
-                    .help("Pixelate or blur the area (both permanently hide what's underneath)")
+                    .help("Pixelate or blur")
                 }
             }
             .padding(.horizontal, 14)
@@ -182,19 +179,6 @@ private struct BarDivider: View {
     }
 }
 
-private struct HintBar: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
-            .glassEffect(.regular, in: .capsule)
-    }
-}
-
 private struct CropBar: View {
     @ObservedObject var model: EditorModel
 
@@ -216,10 +200,8 @@ private struct CropBar: View {
                     .help("Select the whole image")
                 Button("Cancel") { model.cancelCrop() }
                     .buttonStyle(.glass)
-                    .help("Leave without cropping (Esc)")
                 Button("Apply") { model.applyCrop() }
                     .buttonStyle(.glassProminent)
-                    .help("Crop to the frame (Return). You can undo this.")
             }
         }
     }

@@ -40,19 +40,6 @@ enum CardAction: Hashable, Identifiable {
         case .close: "xmark"
         }
     }
-
-    var help: String {
-        switch self {
-        case .copy: "Copy to the clipboard"
-        case .save: "Save to your captures folder"
-        case .showInFinder: "Show the saved file in Finder"
-        case .annotate: "Open in the annotation editor"
-        case .pin: "Pin above other windows"
-        case .exportGIF: "Export as an animated GIF"
-        case .play: "Play the recording"
-        case .close: "Close"
-        }
-    }
 }
 
 @MainActor
@@ -227,7 +214,6 @@ private struct CardControls: View {
                         .buttonStyle(.glass)
                         .buttonBorderShape(.capsule)
                         .controlSize(.small)
-                        .help(action.help)
                     }
                 }
 
@@ -260,7 +246,7 @@ private struct CardControls: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .controlSize(.small)
-        .help(action.help)
+        .help(action.title)
         .accessibilityLabel(action.title)
     }
 }

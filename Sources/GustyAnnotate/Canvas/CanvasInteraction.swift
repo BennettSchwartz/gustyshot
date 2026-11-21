@@ -476,8 +476,7 @@ extension CanvasView {
     }
 
     override func accessibilityHelp() -> String? {
-        "Draw with the current tool. Press Return to add the current mark, arrow keys to move the selection, Delete to remove it. "
-            + "Hold Command to select and move marks with any tool."
+        "Return adds a mark, arrow keys move the selection, Delete removes it. Hold Command to select with any tool."
     }
 
     /// Selects `id` and runs `action` on the model (VoiceOver's Duplicate and Delete actions).

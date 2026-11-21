@@ -26,7 +26,6 @@ final class SaveFolderModel: ObservableObject {
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
         panel.prompt = "Choose"
-        panel.message = "Choose where GustyShot saves screenshots and recordings."
         panel.directoryURL = SaveLocation.currentFolder()
 
         let completion: (NSApplication.ModalResponse) -> Void = { [weak self, weak panel] response in
@@ -110,7 +109,7 @@ struct CaptureSettingsView: View {
             .accessibilityElement(children: .combine)
 
             if folder.fellBack {
-                Label("The folder you chose isn’t available, so captures are saved here for now.", systemImage: "exclamationmark.triangle.fill")
+                Label("The chosen folder isn’t available. Saving here for now.", systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .symbolRenderingMode(.multicolor)
@@ -120,12 +119,10 @@ struct CaptureSettingsView: View {
                 Spacer()
                 if folder.isCustom {
                     Button("Use Default") { folder.useDefault() }
-                        .help("Save to \(SaveLocation.displayPath(SaveLocation.defaultFolder)) again")
+                        .help(SaveLocation.displayPath(SaveLocation.defaultFolder))
                 }
                 Button("Show in Finder") { folder.showInFinder() }
-                    .help("Open the save folder in Finder")
                 Button("Choose…") { folder.choose() }
-                    .help("Pick a different folder for captures")
             }
 
             Picker("Format", selection: $format) {
@@ -151,14 +148,9 @@ struct CaptureSettingsView: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .help("Higher quality means larger files")
             }
         } header: {
             Text("Saving")
-        } footer: {
-            Text(SettingsFormat.formatDescription(format))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -168,7 +160,6 @@ struct CaptureSettingsView: View {
         Section {
             HStack(spacing: 6) {
                 TextField("File name", text: $template, prompt: Text(FileNamer.defaultTemplate))
-                    .help("Template for new file names. Use the tokens below.")
                 if template != FileNamer.defaultTemplate {
                     Button {
                         template = FileNamer.defaultTemplate
@@ -177,7 +168,7 @@ struct CaptureSettingsView: View {
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Use Default Name")
-                    .help("Use the default file name")
+                    .help("Use Default Name")
                 }
             }
 
@@ -213,10 +204,6 @@ struct CaptureSettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .symbolRenderingMode(.multicolor)
-            } else {
-                Text("{app} is filled in for window captures. Characters like / and : are replaced with -.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -226,17 +213,10 @@ struct CaptureSettingsView: View {
     private var screenshotsSection: some View {
         Section {
             Toggle("Include window shadow", isOn: $includeWindowShadow)
-                .help("Keep the soft shadow around captured windows")
             Toggle("Show cursor", isOn: $showCursor)
-                .help("Include the pointer in screenshots")
             Toggle("Hide desktop icons", isOn: $hideDesktopIcons)
-                .help("Leave Finder’s desktop icons out of screenshots and recordings")
             Toggle("Show magnifier while selecting", isOn: $showMagnifier)
-                .help("A zoomed view under the pointer for pixel-precise selections")
-            Toggle(isOn: $downscaleRetina) {
-                Text("Save Retina captures at 1x")
-                Text("Halves the pixel size of captures from Retina displays.")
-            }
+            Toggle("Save Retina captures at 1x", isOn: $downscaleRetina)
             Picker("Self-timer", selection: $selfTimerSeconds) {
                 ForEach(SettingsFormat.options(SettingsFormat.selfTimerChoices, including: selfTimerSeconds), id: \.self) { seconds in
                     Text(SettingsFormat.seconds(Double(seconds))).tag(seconds)

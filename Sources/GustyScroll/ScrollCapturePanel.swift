@@ -40,15 +40,15 @@ final class ScrollCaptureModel: ObservableObject {
     var hint: Hint {
         switch status {
         case .starting, .capturing:
-            Hint(text: "Scroll down inside the outlined area.", symbol: "arrow.down", isWarning: false)
+            Hint(text: "Scroll down slowly.", symbol: "arrow.down", isWarning: false)
         case .scrolledBack:
-            Hint(text: "Scroll down to keep capturing.", symbol: "arrow.down.circle", isWarning: true)
+            Hint(text: "Scroll down to continue.", symbol: "arrow.down.circle", isWarning: true)
         case .lostTrack:
-            Hint(text: "Too fast. Scroll back up a little.", symbol: "tortoise", isWarning: true)
+            Hint(text: "Too fast. Scroll up a little.", symbol: "tortoise", isWarning: true)
         case .stopped:
-            Hint(text: "Capturing stopped. Click Done to keep it.", symbol: "exclamationmark.triangle", isWarning: true)
+            Hint(text: "Capturing stopped.", symbol: "exclamationmark.triangle", isWarning: true)
         case .displayChanged:
-            Hint(text: "The display changed. Click Done to keep what was captured.", symbol: "display", isWarning: true)
+            Hint(text: "The display changed. Capturing stopped.", symbol: "display", isWarning: true)
         case .finishing:
             Hint(text: "Finishing…", symbol: "hourglass", isWarning: false)
         }
@@ -57,7 +57,7 @@ final class ScrollCaptureModel: ObservableObject {
     var canFinish: Bool { hasFrames && status != .finishing }
 }
 
-/// The floating Liquid Glass panel beside the region: title, instruction, a live preview of the
+/// The floating Liquid Glass panel beside the region: title, status line, a live preview of the
 /// stitched result (pinned to its newest, bottom end), the captured height, Cancel and Done.
 struct ScrollCapturePanelView: View {
     @ObservedObject var model: ScrollCaptureModel
@@ -95,7 +95,7 @@ struct ScrollCapturePanelView: View {
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(.tint)
                 .accessibilityHidden(true)
-            Text("Scroll Slowly")
+            Text("Scrolling Capture")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
         }
@@ -148,7 +148,6 @@ struct ScrollCapturePanelView: View {
             }
             .buttonStyle(.bordered)
             .keyboardShortcut(.cancelAction)
-            .help("Discard this scrolling capture (Esc)")
 
             Button(action: model.onDone) {
                 Text("Done").frame(maxWidth: .infinity)
@@ -156,7 +155,6 @@ struct ScrollCapturePanelView: View {
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
             .disabled(!model.canFinish)
-            .help("Finish and keep the stitched image (Return)")
         }
         .buttonBorderShape(.capsule)
         .controlSize(.large)

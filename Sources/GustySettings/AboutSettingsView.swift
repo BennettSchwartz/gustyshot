@@ -20,10 +20,6 @@ struct AboutSettingsView: View {
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
-                    Text("Screenshots and screen recordings that stay on your Mac.")
-                        .font(.body)
-                        .multilineTextAlignment(.center)
-                        .padding(.top, 4)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
@@ -32,10 +28,7 @@ struct AboutSettingsView: View {
 
             Section {
                 LabeledContent("License") {
-                    Text("Open source under the MIT License")
-                }
-                LabeledContent("Privacy") {
-                    Text("No network access · No analytics")
+                    Text("MIT")
                 }
             }
         }

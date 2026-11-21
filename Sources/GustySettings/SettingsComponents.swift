@@ -180,33 +180,6 @@ struct StatusLabel: View {
     }
 }
 
-/// A row with an SF Symbol, a bold title and a secondary explanation (Privacy pane).
-struct FactRow: View {
-    let symbol: String
-    let title: String
-    let detail: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Image(systemName: symbol)
-                .font(.title3)
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 26)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
-                Text(detail)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// Shows a `ShortcutRowMessage` under its row in the Shortcuts pane.
 struct InlineMessageView: View {
     let message: ShortcutRowMessage

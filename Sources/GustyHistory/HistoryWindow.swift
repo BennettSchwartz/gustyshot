@@ -276,7 +276,7 @@ extension HistoryWindowController: NSToolbarDelegate {
             item.searchField.sendsSearchStringImmediately = true
             item.searchField.delegate = self
             item.searchField.setAccessibilityLabel("Search history")
-            item.searchField.toolTip = "Search by kind or date, such as “window” or “yesterday”"
+            item.searchField.toolTip = "Search by kind or date"
             searchItem = item
             return item
 
@@ -284,7 +284,7 @@ extension HistoryWindowController: NSToolbarDelegate {
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = "Clear History…"
             item.paletteLabel = "Clear History"
-            item.toolTip = "Remove every capture from history"
+            item.toolTip = "Clear History"
             item.image = NSImage(systemSymbolName: "trash", accessibilityDescription: "Clear History…")
             item.isBordered = true
             item.target = self

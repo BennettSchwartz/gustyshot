@@ -19,7 +19,6 @@ import GustyCore
         #expect(Set(ids).count == ids.count)
         for tab in SettingsTab.allCases {
             #expect(SettingsTab(rawValue: tab.rawValue) == tab)
-            #expect(!tab.helpText.isEmpty)
         }
     }
 

@@ -9,7 +9,6 @@ struct HistoryBrowserView: View {
     let coordinator: HistoryCoordinator
 
     @AppStorage(Prefs.Key.historyEnabled) private var historyEnabled = true
-    @AppStorage(Prefs.Key.historyRetentionDays) private var retentionDays = 30
 
     var body: some View {
         // Re-render every minute so relative times and "Today"/"Yesterday" stay current.
@@ -34,16 +33,10 @@ struct HistoryBrowserView: View {
     @ViewBuilder
     private var emptyHistory: some View {
         if historyEnabled {
-            ContentUnavailableView {
-                Label("No Captures Yet", systemImage: "photo.on.rectangle.angled")
-            } description: {
-                Text("Screenshots and recordings you take appear here. Your history is stored only on this Mac and never leaves it. \(HistoryText.retentionDescription(days: retentionDays))")
-            }
+            ContentUnavailableView("No Captures Yet", systemImage: "photo.on.rectangle.angled")
         } else {
             ContentUnavailableView {
                 Label("History Is Off", systemImage: "clock.badge.xmark")
-            } description: {
-                Text("Turn on capture history in Settings to find your recent screenshots and recordings here. History is stored only on this Mac.")
             } actions: {
                 Button("Open Settings…") { AppRouter.shared.openSettings() }
             }
@@ -61,10 +54,6 @@ struct HistoryBrowserView: View {
                     model.filter == .recordings ? "No Recordings" : "No Screenshots",
                     systemImage: model.filter == .recordings ? "video.slash" : "photo"
                 )
-            } description: {
-                Text(model.filter == .recordings
-                     ? "Screen recordings you make appear here."
-                     : "Screenshots you take appear here.")
             } actions: {
                 Button("Show All Captures") { model.filter = .all }
             }

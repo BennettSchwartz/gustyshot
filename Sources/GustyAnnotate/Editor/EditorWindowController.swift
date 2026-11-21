@@ -202,12 +202,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
             return makeItem(id, label: "Redo", symbol: "arrow.uturn.forward", help: "Redo (⇧⌘Z)", action: #selector(redoAction(_:)))
         case .copy:
             // A labelled button beside Save: the two ways most people finish.
-            let item = makeItem(id, label: "Copy", symbol: "doc.on.doc", help: "Copy the image (⌘C)", action: #selector(copyAction(_:)))
+            let item = makeItem(id, label: "Copy", symbol: "doc.on.doc", help: "Copy (⌘C)", action: #selector(copyAction(_:)))
             item.image = nil
             item.title = "Copy"
             return item
         case .pin:
-            return makeItem(id, label: "Pin", symbol: "pin", help: "Pin the image so it floats above other windows", action: #selector(pinAction(_:)))
+            return makeItem(id, label: "Pin", symbol: "pin", help: "Pin", action: #selector(pinAction(_:)))
         case .dragOut:
             let item = NSToolbarItem(itemIdentifier: id)
             let button = DragOutButton()
@@ -229,7 +229,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
             button.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: "Share")
             button.target = self
             button.action = #selector(shareAction(_:))
-            button.toolTip = "Share the image"
+            button.toolTip = "Share"
             button.setAccessibilityLabel("Share")
             shareButton = button
             item.view = button
@@ -258,7 +258,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
             let item = NSMenuToolbarItem(itemIdentifier: id)
             item.label = "Zoom"
             item.paletteLabel = "Zoom"
-            item.toolTip = "Zoom in or out (⌘+, ⌘−, ⌘0, ⌘1)"
+            item.toolTip = "Zoom"
             item.image = NSImage(systemSymbolName: "plus.magnifyingglass", accessibilityDescription: "Zoom")
             item.isBordered = true
             item.menu = EditorCommands.zoomMenu(target: self)

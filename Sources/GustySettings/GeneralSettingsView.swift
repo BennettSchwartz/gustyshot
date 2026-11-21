@@ -20,21 +20,16 @@ struct GeneralSettingsView: View {
         Form {
             Section {
                 Toggle("Launch at login", isOn: Binding(get: { launchAtLogin.isOn }, set: { launchAtLogin.set($0) }))
-                    .help("Open GustyShot automatically when you log in")
                 if launchAtLogin.requiresApproval {
                     approvalHint
                 }
                 Toggle("Play sounds", isOn: $playSounds)
-                    .help("Play a short sound when a capture or recording finishes")
             }
 
             Section {
                 Toggle("Save as a file", isOn: $saveToFolder)
-                    .help("Save each capture to the folder chosen in Capture settings")
                 Toggle("Copy to the clipboard", isOn: $copyToClipboard)
-                    .help("Put each capture on the clipboard, ready to paste")
                 Toggle("Open in the editor", isOn: $openEditor)
-                    .help("Open each capture in the editor to mark it up")
             } header: {
                 Text("Each Capture")
             } footer: {
@@ -49,10 +44,7 @@ struct GeneralSettingsView: View {
             }
 
             Section {
-                Toggle(isOn: $showThumbnail) {
-                    Text("Show a thumbnail after each capture")
-                    Text("A small preview at the edge of the screen. Mark up, copy, save, pin or drag the capture from there.")
-                }
+                Toggle("Show a thumbnail after each capture", isOn: $showThumbnail)
 
                 Group {
                     Picker("Screen side", selection: $thumbnailSide) {
@@ -61,7 +53,6 @@ struct GeneralSettingsView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .help("Which side of the screen the thumbnail appears on")
 
                     Toggle("Hide automatically", isOn: $autoHide)
                     if autoHide {
@@ -79,7 +70,6 @@ struct GeneralSettingsView: View {
                                     .accessibilityHidden(true)
                             }
                         }
-                        .help("How long the thumbnail stays before it hides on its own. Pointing at it keeps it open.")
                     }
                 }
                 .disabled(!showThumbnail)
@@ -102,13 +92,12 @@ struct GeneralSettingsView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
                 .accessibilityHidden(true)
-            Text("macOS needs your approval. Allow GustyShot in Login Items.")
+            Text("Needs your approval in Login Items.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             Button("Open Login Items…") { LaunchAtLogin.openLoginItemsSettings() }
-                .help("Open System Settings › General › Login Items")
         }
         .accessibilityElement(children: .contain)
     }

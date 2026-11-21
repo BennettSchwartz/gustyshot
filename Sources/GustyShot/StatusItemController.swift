@@ -83,7 +83,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
                 string: " " + Self.format(elapsed),
                 attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)]
             )
-            button.toolTip = "GustyShot — Recording \(Self.format(elapsed))"
+            button.toolTip = "Recording \(Self.format(elapsed))"
         } else {
             let image = NSImage(systemSymbolName: Self.idleSymbol, accessibilityDescription: "GustyShot")
             image?.isTemplate = true
@@ -110,7 +110,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         if !ScreenCapture.hasPermission() {
             let allow = item("Allow Screen Recording…", symbol: "exclamationmark.lock", action: #selector(MenuActions.showOnboarding(_:)))
             allow.target = MenuActions.shared
-            allow.toolTip = "GustyShot needs Screen Recording permission to take screenshots."
             menu.addItem(allow)
             menu.addItem(.separator())
         }
@@ -155,7 +154,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let latest = item("Show Latest Thumbnail", symbol: "photo.on.rectangle", action: #selector(focusLatestThumbnail(_:)))
         latest.target = self
         latest.isEnabled = QuickAccess.shared.hasCards
-        latest.toolTip = "Moves keyboard focus to the newest capture thumbnail. Press Escape to close it."
         menu.addItem(latest)
         menu.addItem(.separator())
 
@@ -190,8 +188,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         item.representedObject = action.rawValue
         if let combo = Prefs.hotkey(for: action) {
             if HotkeyCenter.shared.failedActions.contains(action) {
-                // Display only what actually works; explain why the shortcut is missing.
-                item.toolTip = "The shortcut \(combo.displayString) is used by another app. Choose a different one in Settings."
+                // Display only what actually works; say why the shortcut is missing.
+                item.toolTip = "Another app is using \(combo.displayString)."
             } else {
                 item.keyEquivalent = combo.menuKeyEquivalent
                 item.keyEquivalentModifierMask = combo.modifierFlags

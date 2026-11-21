@@ -222,9 +222,6 @@ final class ShortcutRecorderButton: NSButton {
             .foregroundColor: isRecording ? NSColor.alternateSelectedControlTextColor : color,
             .paragraphStyle: paragraph,
         ])
-        toolTip = isRecording
-            ? "Type the new shortcut. Esc cancels, Delete removes it."
-            : "Click to record a new shortcut for \(actionTitle)"
         setAccessibilityLabel("\(actionTitle) shortcut")
         setAccessibilityValue(isRecording ? "Recording" : (combo?.spokenDescription ?? "None"))
         setAccessibilityHelp(isRecording
