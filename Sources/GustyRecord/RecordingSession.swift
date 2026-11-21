@@ -190,7 +190,8 @@ final class RecordingSession {
         configuration.excludesCurrentProcessAudio = true
         configuration.captureMicrophone = microphone
         if microphone {
-            // The microphone chosen in Settings while it's connected; otherwise the system default.
+            // The microphone chosen in the capture toolbar while it's connected; otherwise the
+            // system default.
             configuration.microphoneCaptureDeviceID = MicrophoneDevices.current()
         }
         if configuration.capturesAudio {

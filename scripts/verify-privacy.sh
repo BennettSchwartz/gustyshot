@@ -50,8 +50,8 @@ ALLOWED_ENTITLEMENTS=(
     com.apple.security.assets.pictures.read-write     # default save folder ~/Pictures/GustyShot
     com.apple.security.files.user-selected.read-write # folders/files you pick in an Open/Save panel
     com.apple.security.files.bookmarks.app-scope      # remembering the folder you picked
-    com.apple.security.device.audio-input             # microphone, only with "Record microphone"
-    com.apple.security.device.camera                  # camera, only with "Show camera"
+    com.apple.security.device.audio-input             # microphone, only with the microphone on
+    com.apple.security.device.camera                  # camera, only with the camera on
 )
 is_allowed() {
     local key="$1" allowed
@@ -165,10 +165,10 @@ echo
 echo "── Privacy permissions the app can ask for ──"
 echo "• Screen & System Audio Recording (required to take screenshots)"
 if [[ $microphone_entitled == 1 && $microphone_declared == 1 ]]; then
-    echo "• Microphone (only if you turn on “Record microphone”)"
+    echo "• Microphone (only when you record with the microphone on)"
 fi
 if [[ $camera_entitled == 1 && $camera_declared == 1 ]]; then
-    echo "• Camera (only if you turn on “Show camera”)"
+    echo "• Camera (only when you record with the camera on)"
 fi
 personal="location, contacts, calendars or photo library"
 [[ $camera_entitled == 0 && $camera_declared == 0 ]] && personal="camera, $personal"

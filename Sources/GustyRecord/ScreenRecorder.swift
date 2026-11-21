@@ -5,7 +5,7 @@ import GustyCore
 /// Records a region of one screen to an MP4 with ScreenCaptureKit.
 ///
 /// `start` shows a dashed outline around the region (unless it's the whole screen) and a Liquid
-/// Glass control bar, all excluded from the video. With "Show camera" on, the camera bubble
+/// Glass control bar, all excluded from the video. With the camera on, the camera bubble
 /// (`CameraOverlay`) stays up for the whole recording and is included; it goes the moment the
 /// recording stops. `stop` finalises the file and hands a `RecordingResult` to
 /// `AppRouter.shared.deliverRecording`; `cancel` throws the recording away.

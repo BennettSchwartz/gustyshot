@@ -37,7 +37,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>GustyShot shows your camera in screen recordings when you turn the camera on.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>GustyShot uses the microphone only while you record your screen with “Record microphone” turned on. Audio stays on your Mac.</string>
+	<string>GustyShot uses the microphone only while you record your screen with the microphone turned on. Audio stays on your Mac.</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 </dict>

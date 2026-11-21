@@ -270,7 +270,7 @@ private func combo(_ key: Int, _ modifiers: UInt32) -> KeyCombo {
         let screenshot = ShortcutRules.messages(combo: combo(kVK_ANSI_4, cmdShift), note: nil, isRecording: false, registrationFailed: true, systemConflict: .screenshot)
         let other = ShortcutRules.messages(combo: area, note: nil, isRecording: false, registrationFailed: false, systemConflict: .other)
         for message in screenshot + other {
-            #expect(!message.text.contains("—"), "\(message.text)")
+            #expect(!message.text.contains("\u{2014}"), "\(message.text)")
             #expect(!message.text.contains("System Settings"), "\(message.text)")
         }
     }

@@ -95,7 +95,8 @@ enum MicrophoneDevices {
         return preferred
     }
 
-    /// The microphone chosen in Settings while it's connected, otherwise nil (the system default).
+    /// The microphone chosen in the capture toolbar while it's connected, otherwise nil (the system
+    /// default).
     static func current() -> String? {
         captureDeviceID(preferred: Prefs.recordMicrophoneDevice) { id in
             guard let device = AVCaptureDevice(uniqueID: id) else { return false }

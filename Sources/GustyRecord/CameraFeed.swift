@@ -19,8 +19,8 @@ final class CameraFeed: @unchecked Sendable {
     private let queue = DispatchQueue(label: "GustyShot.camera", qos: .userInitiated)
     private let log = Log.make("camera")
 
-    /// Starts (or switches) the session to the camera chosen in Settings, falling back to the
-    /// default camera. Only call once camera access is granted: opening a camera without it
+    /// Starts (or switches) the session to the camera chosen in the capture toolbar, falling back
+    /// to the default camera. Only call once camera access is granted: opening a camera without it
     /// would make macOS ask.
     func start(preferredID: String?) async -> StartResult {
         await withCheckedContinuation { continuation in

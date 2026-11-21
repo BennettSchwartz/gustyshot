@@ -14,10 +14,10 @@
 	<true/>
 	<key>com.apple.security.files.bookmarks.app-scope</key>
 	<true/>
-	<!-- Microphone, only used while recording with "Record microphone" on (macOS still asks you). -->
+	<!-- Microphone, only used while recording with the microphone on (macOS still asks you). -->
 	<key>com.apple.security.device.audio-input</key>
 	<true/>
-	<!-- Camera, only used while recording with "Show camera" on (macOS still asks you). -->
+	<!-- Camera, only used while recording with the camera on (macOS still asks you). -->
 	<key>com.apple.security.device.camera</key>
 	<true/>
 </dict>

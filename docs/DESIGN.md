@@ -41,11 +41,21 @@ availability checks:
 Record Screen opens the capture toolbar over the live screen. It follows the rules above:
 
 - Close is a glass circle button (`.glass`, `.buttonBorderShape(.circle)`). The Microphone and
-  Camera toggles use the same style.
+  Camera toggles use the same style. The toolbar disables a toggle while no such device is
+  connected, and its tooltip then reads "No microphone" or "No camera".
 - The five modes share one glass capsule, with a divider between the screenshot modes and the
   record modes. The mode buttons on it are plain, because glass never goes on glass. The selected
   mode sits on a highlight and takes the accent colour.
-- Options is a glass menu button with a visible indicator.
+- Options is a glass button with a `chevron.down` that opens a standard `NSMenu` above it. The
+  toolbar builds the menu each time it opens, so the device lists stay current. Its sections have
+  headers, and checkmarks mark the current choices.
+  - The Timer section appears in every mode. The record modes add Frame Rate and Recording.
+  - Frame Rate lists the rates the recorded screen can show, and always every rate up to 60 fps.
+  - Recording starts with the Microphone ▸ and Camera ▸ submenus. Each lists Default first, then
+    the connected devices by name. The Camera submenu ends with the bubble sizes under a Size
+    header.
+  - System Audio and the two pointer toggles (Show Pointer and Highlight Clicks) close the
+    Recording section.
 - The primary button is `.glassProminent`. It reads Capture in the screenshot modes and Record,
   tinted red, in the record modes.
 - The toolbar sits centred on its screen, with its glass 24 pt above the Dock (the bottom of the
@@ -63,6 +73,10 @@ The camera bubble is content in the video. It gets no glass and stays out of cap
   Contrast strengthens both halves.
 - Until macOS has asked for camera access, an opaque neutral fill with the `video.fill` symbol
   stands in for the feed. It needs no Reduce Transparency fallback.
+- When macOS denies or restricts camera access, the same fill shows `video.slash`, so a camera
+  that's turned on always shows on screen. VoiceOver reads its value as "Access off". A recording
+  leaves it out.
+- It starts at the bottom-left of the area, 24 pt in, and stays clear of the menu bar and the Dock.
 - Right-click or Control-click opens its menu, which lists the sizes and then Hide Camera.
 - VoiceOver opens the same menu with the show-menu action. Four "Move to" corner actions replace
   dragging.

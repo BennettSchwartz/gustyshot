@@ -55,7 +55,8 @@ enum CameraAccess {
 
 /// Which camera the bubble uses.
 enum CameraDevices {
-    /// The camera chosen in Settings when it's connected, otherwise the system's default camera.
+    /// The camera chosen in the capture toolbar when it's connected, otherwise the system's default
+    /// camera.
     static func resolve(preferredID: String?) -> AVCaptureDevice? {
         if let preferredID, let device = AVCaptureDevice(uniqueID: preferredID), device.isConnected,
            device.hasMediaType(.video) {

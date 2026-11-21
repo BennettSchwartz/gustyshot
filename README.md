@@ -34,18 +34,21 @@
   and keeps sticky headers in one piece. You do the scrolling, so GustyShot needs no Accessibility
   permission.
 - **Screen recording** of a region or a whole screen to MP4, with microphone and system audio if you
-  want them. Settings › Recording holds the frame rate and click highlights. Export any recording as
-  an animated GIF from its thumbnail.
+  want them. Recordings run at up to 240 fps, as fast as your display refreshes (120 fps on a
+  ProMotion display). GustyShot uses HEVC for recordings above 60 fps or larger than 4096 × 2304,
+  and H.264 for the rest. Export any recording as an animated GIF from its thumbnail.
 - **Capture toolbar.** Record Screen opens a toolbar over the live screen with five modes: Capture
   Area, Capture Window, Capture Screen, Record Area and Record Screen. The record modes add
-  microphone and camera toggles. The Options menu holds a self-timer and the recording options.
-  Nothing starts until you press Capture or Record (or <kbd>Return</kbd>), except in Capture
-  Window, where a click on a window captures it. The toolbar opens in the record mode you used last
-  and remembers your last area.
-- **Camera bubble.** Turn on the camera in the toolbar or in Settings › Recording, and a round,
-  mirrored camera view floats over your recording so the video includes it. Drag it anywhere inside
-  the recorded area, and it keeps that spot for next time. Right-click it to change its size or
-  hide it.
+  microphone and camera toggles, and a toggle stays unavailable while no such device is connected.
+  The Options menu holds the self-timer and every recording option: the frame rate (up to the
+  display's refresh rate), the microphone, the camera and its bubble size, system audio, pointer
+  visibility and click highlights. Nothing starts until you press Capture or Record (or
+  <kbd>Return</kbd>), except in Capture Window, where a click on a window captures it. The toolbar
+  opens in the record mode you used last and remembers your last area.
+- **Camera bubble.** Turn on the camera in the capture toolbar, and a round, mirrored camera view
+  floats over your recording so the video includes it. Drag it anywhere inside the recorded area,
+  clear of the menu bar and the Dock, and it keeps that spot for next time. Right-click it to change
+  its size or hide it.
 - **Self-timer** for full-screen captures and for the capture toolbar. Press <kbd>Esc</kbd> to
   cancel the countdown.
 - **Global shortcuts** for every action. Record your own in Settings, or hand GustyShot the standard
@@ -78,7 +81,7 @@
 | | |
 |---|---|
 | **macOS blocks all network access** | GustyShot runs in the App Sandbox without the `network.client` or `network.server` entitlement, so the system refuses every connection the app attempts. |
-| **One required permission** | GustyShot needs Screen & System Audio Recording, like every screenshot app. The microphone and the camera stay optional. GustyShot asks for the microphone only when you record with it on, and for the camera only when you turn the camera on. The camera feed appears on screen and goes into your recording on your Mac. |
+| **One required permission** | GustyShot needs Screen & System Audio Recording, like every screenshot app. The microphone and the camera stay optional. GustyShot asks for the microphone or the camera only when you start a recording with it turned on. The camera feed appears on screen and goes into your recording on your Mac. |
 | **Nothing watches your keyboard** | Global shortcuts use the Carbon hot-key API, which works without Accessibility or Input Monitoring access. |
 | **Apple frameworks only** | The package depends on Apple frameworks alone, and this repository holds every line of code that runs. GustyShot collects no analytics. |
 | **Your files stay on your Mac** | Captures save to `~/Pictures/GustyShot` or a folder you pick. History lives in the app's private container and expires on your schedule. |
@@ -154,8 +157,8 @@ for you.
 | Permission | When GustyShot asks |
 |---|---|
 | Screen & System Audio Recording | GustyShot needs it for every capture. The welcome screen explains why and opens the right System Settings pane. Without it, everything except capturing keeps working. |
-| Microphone | The first time you record with the microphone on, from Settings › Recording or the capture toolbar. |
-| Camera | The first time you turn on "Show camera" in Settings › Recording, or the first time you start a recording with the camera on from the capture toolbar. The feed shows on screen, and the recording captures it on your Mac. |
+| Microphone | The first time you start a recording with the microphone toggle on in the capture toolbar. |
+| Camera | The first time you start a recording with the camera toggle on in the capture toolbar. The feed shows on screen, and the recording captures it on your Mac. |
 | Login Items | Only if you turn on "Launch at login". macOS may ask you to approve GustyShot in System Settings. |
 
 GustyShot never asks for Accessibility, Input Monitoring, Automation or Full Disk Access.

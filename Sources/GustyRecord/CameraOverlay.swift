@@ -66,7 +66,8 @@ public final class CameraOverlay {
 
     private init() {
         let center = NotificationCenter.default
-        // Settings › Recording (or the bubble's own menu) changed the camera, its size or turned it off.
+        // The capture toolbar's Options menu (or the bubble's own menu) changed the camera, its size or
+        // turned it off.
         _ = center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsDidChange() }
         }
@@ -79,7 +80,7 @@ public final class CameraOverlay {
     // MARK: Public API
 
     /// Shows the bubble kept inside `area` (AppKit global coordinates; nil: the visible frame of
-    /// the screen under the pointer) when "Show camera" is on: the live camera, a placeholder
+    /// the screen under the pointer) when the camera is on: the live camera, a placeholder
     /// until macOS has been asked, or a crossed-out camera when access is off. Calling it again
     /// with a new area moves the bubble inside it. Ignored while a recording owns the bubble.
     public func show(keepingInside area: CGRect?) {
