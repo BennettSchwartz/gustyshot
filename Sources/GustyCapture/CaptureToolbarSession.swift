@@ -222,6 +222,10 @@ final class CaptureToolbarSession: OverlayEventHandler {
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.becameActive = true }
         })
+        // The camera bubble's Hide Camera item turns the camera setting off: keep the toggle in step.
+        observers.append(center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cameraSettingDidChange() }
+        })
         observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             // The user switched apps (e.g. ⌘-Tab): Return and Esc would now go to that app while the
             // overlay still covers every screen, so cancel and leave focus where they put it.
@@ -409,6 +413,19 @@ final class CaptureToolbarSession: OverlayEventHandler {
         guard cameraShown || force else { return }
         cameraShown = false
         AppRouter.shared.showCameraPreview(nil)
+    }
+
+    /// `Prefs.recordCamera` changed outside the toolbar (the bubble hid itself from its own menu).
+    private func cameraSettingDidChange() {
+        let isOn = Prefs.recordCamera
+        guard continuation != nil, isOn != model.camera else { return }
+        model.camera = isOn
+        if isOn {
+            updateCameraPreview()
+        } else {
+            // The bubble has already gone.
+            cameraShown = false
+        }
     }
 
     // MARK: State

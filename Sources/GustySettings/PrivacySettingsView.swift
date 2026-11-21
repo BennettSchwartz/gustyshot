@@ -11,6 +11,7 @@ struct PrivacySettingsView: View {
     @AppStorage(Prefs.Key.historyEnabled) private var historyEnabled = true
     @AppStorage(Prefs.Key.historyRetentionDays) private var retentionDays = 30
     @AppStorage(Prefs.Key.recordMicrophone) private var recordMicrophone = false
+    @AppStorage(Prefs.Key.recordCamera) private var recordCamera = false
 
     private let sandboxed = SandboxFacts.isSandboxed
     private let network = SandboxFacts.networkStatus
@@ -67,6 +68,15 @@ struct PrivacySettingsView: View {
                 )
             } label: {
                 Text("Microphone")
+            }
+
+            LabeledContent {
+                StatusLabel(
+                    text: recordCamera ? CameraPermission.current.description : "Not used",
+                    tone: recordCamera && CameraPermission.current == .denied ? .attention : .neutral
+                )
+            } label: {
+                Text("Camera")
             }
         } header: {
             Text("Permissions")

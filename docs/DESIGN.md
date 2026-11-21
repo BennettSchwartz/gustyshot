@@ -10,8 +10,9 @@ availability checks:
 ## Where glass goes
 
 - **Glass goes on things that float above content:**
-  - capture HUDs (size badge, hint bar, magnifier rim)
+  - capture HUDs (size badge, magnifier rim)
   - the region picker's confirm bar
+  - the capture toolbar
   - post-capture thumbnail controls
   - the recording control bar
   - the countdown
@@ -34,6 +35,37 @@ availability checks:
 - **Tint sparingly and with meaning.** Recording is `.red`. Don't tint everything with the accent
   colour.
 - **Corner radii are concentric with their container:** inner radius = outer radius − padding.
+
+### The capture toolbar
+
+Record Screen opens the capture toolbar over the live screen. It follows the rules above:
+
+- Close is a glass circle button (`.glass`, `.buttonBorderShape(.circle)`). The Microphone and
+  Camera toggles use the same style.
+- The five modes share one glass capsule, with a divider between the screenshot modes and the
+  record modes. The mode buttons on it are plain, because glass never goes on glass. The selected
+  mode sits on a highlight and takes the accent colour.
+- Options is a glass menu button with a visible indicator.
+- The primary button is `.glassProminent`. It reads Capture in the screenshot modes and Record,
+  tinted red, in the record modes.
+- The toolbar sits centred on its screen, with its glass 24 pt above the Dock (the bottom of the
+  visible frame).
+
+Nothing on the overlay explains how to use it. The modes carry `.help` tooltips and VoiceOver
+labels, and VoiceOver help on the overlay carries the keys.
+
+### The camera bubble
+
+The camera bubble is content in the video. It gets no glass and stays out of capture exclusion.
+
+- A circle shows the live camera, aspect-filled and mirrored like a selfie view. A two-tone
+  hairline edge (dark outside, light inside) keeps it readable on any background, and Increase
+  Contrast strengthens both halves.
+- Until macOS has asked for camera access, an opaque neutral fill with the `video.fill` symbol
+  stands in for the feed. It needs no Reduce Transparency fallback.
+- Right-click or Control-click opens its menu, which lists the sizes and then Hide Camera.
+- VoiceOver opens the same menu with the show-menu action. Four "Move to" corner actions replace
+  dragging.
 
 ### The welcome window
 
@@ -73,10 +105,25 @@ loops or animates just for decoration.
   - Show shortcuts as key equivalents.
   - Put destructive items last in their group.
 - **Text.**
-  - Buttons, menu items, window titles and tab names use Title Case. Checkbox and toggle labels,
-    descriptions and help text use sentence case.
+  - Buttons, menu items, window titles and tab names use Title Case. Checkbox labels, toggle
+    labels, descriptions and help text use sentence case.
   - Speak plainly and avoid jargon.
-  - Name the action: "Save", "Don't Save", "Cancel", not "OK", "Yes" or "No".
+  - Name the action on a button, such as "Save" or "Don't Save". Avoid generic answers like "OK"
+    or "Yes".
+- **Copy.** Keep visible copy minimal.
+  - Controls get labels and short `.help` tooltips. Other text appears only where the user must
+    see a state or make a real decision, such as a permission that's off, a shortcut conflict, an
+    error or a destructive confirmation.
+  - Capture overlays show no instructional hints or hint bars. VoiceOver help and announcements
+    carry the key instructions.
+  - Settings rows get no footer or subtitle that restates a control or teaches a standard Mac
+    interaction.
+  - A tooltip names its control and adds the shortcut if there is one, such as "Arrow (A)" or
+    "Copy (⌘C)". A button that shows its title needs no tooltip. Icon-only buttons still get an
+    `.accessibilityLabel` and a `.help` tooltip.
+  - Don't reassure about privacy in passing. The Privacy pane and the welcome screen's permission
+    step each keep one plain statement.
+  - UI strings use no em dashes.
 - **Alerts.**
   - Use alerts only for consequential decisions, such as unsaved changes or clearing history.
   - Use `NSAlert` with a specific title, informative text and verb buttons. A destructive button

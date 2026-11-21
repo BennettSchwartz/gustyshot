@@ -327,7 +327,7 @@ enum SelfTest {
                     : "a sandbox container is active without the entitlement")
         return active
             ? "on (container active), no network entitlement"
-            : "off — unsandboxed development build, no network entitlement"
+            : "off (unsandboxed development build), no network entitlement"
     }
 
     private static func checkSaveFolder() throws -> String {
@@ -357,7 +357,7 @@ enum SelfTest {
         var array: Unmanaged<CFArray>?
         guard CopySymbolicHotKeys(&array) == noErr,
               let entries = array?.takeRetainedValue() as? [[String: Any]], !entries.isEmpty else {
-            return "not readable here — the app will ask the user to check Keyboard Shortcuts"
+            return "not readable here, so the app asks the user to check Keyboard Shortcuts"
         }
         let cmdShift = cmdKey | shiftKey
         let mask = cmdKey | shiftKey | optionKey | controlKey

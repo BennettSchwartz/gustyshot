@@ -5,12 +5,12 @@ third-party dependencies.
 
 ```
 GustyShot (executable)  menu bar item, capture flows; the only target that imports feature modules
- ├─ GustyCapture        ScreenCaptureKit capture, frozen-screen area/window picker, region picker, countdown
+ ├─ GustyCapture        ScreenCaptureKit capture, frozen-screen area/window picker, live region picker, capture toolbar, countdown
  ├─ GustyAnnotate       annotation editor, document model, renderer
  ├─ GustyQuickAccess    floating post-capture thumbnails
  ├─ GustyPin            always-on-top pinned images
  ├─ GustyHistory        history browser window
- ├─ GustyRecord         screen recording (MP4) + GIF export
+ ├─ GustyRecord         screen recording (MP4) with the camera bubble, GIF export
  ├─ GustyScroll         scrolling capture + stitching
  ├─ GustyText           on-device OCR + QR/barcode decoding (Vision)
  ├─ GustySettings       Settings window, global hotkeys, onboarding, launch at login
@@ -32,7 +32,17 @@ GustyShot (executable)  menu bar item, capture flows; the only target that impor
   run off the main actor.
 - **Capture exclusion.** Transient windows (HUDs, thumbnails, toasts, recording controls) are
   `FloatingPanel`s or call `CaptureExclusion.exclude(_:)`, so they never appear in captures or
-  recordings. Pins are deliberately not excluded.
+  recordings. Pins and the camera bubble (`CameraOverlay`) stay capturable on purpose. The bubble
+  is the one floating window that belongs in the video, so `RecordingSession.makeFilter` never
+  excludes it.
+- **Private preference keys.** A module prefixes its own keys with its name. The current ones:
+
+  | Key | Module | Holds |
+  |---|---|---|
+  | `capture.toolbarTimer` | GustyCapture | The capture toolbar's timer (0, 3, 5 or 10 seconds) |
+  | `capture.toolbarArea` | GustyCapture | The last area the toolbar used |
+  | `capture.toolbarRecordMode` | GustyCapture | The record mode the toolbar opens in |
+  | `record.cameraOrigin` | GustyRecord | Where the user last dragged the camera bubble |
 - **No resources.** Every image is an SF Symbol or drawn in code. The app icon is built separately
   by `scripts/build-app.sh`.
 
@@ -41,12 +51,12 @@ GustyShot (executable)  menu bar item, capture flows; the only target that impor
 | Area | Types |
 |---|---|
 | Models | `Capture`, `CaptureKind`, `RecordingResult`, `GustyError` |
-| Preferences | `Prefs` (typed accessors; `Prefs.Key` for `@AppStorage`), `QuickAccessSide`, `KeyCombo`, `HotkeyAction` (titles, symbols, `defaultCombo`) |
+| Preferences | `Prefs` (typed accessors; `Prefs.Key` for `@AppStorage`), `QuickAccessSide`, `CameraBubbleSize`, `KeyCombo`, `HotkeyAction` (titles, symbols, `defaultCombo`) |
 | Files & images | `ImageFormat`, `ImageEncoder`, `ImageOps`, `FileNamer` (name templates), `SaveLocation` (default folder, security-scoped custom folder) |
 | Export | `CaptureExporter` (save, overwrite, temporary files, clipboard, recordings), `ClipboardImage` (encode off the main actor, write on it) |
 | History | `HistoryStore` (`@MainActor`, `ObservableObject`), `HistoryItem` |
 | Screens | `ScreenGeometry`, `NSScreen.displayID`, `NSScreen.underMouse`, `CaptureExclusion` |
-| Navigation | `AppRouter`, `Notification.Name.gustyEditorDidClose` + `EditorCloseInfo`, `.gustyHotkeysDidChange` |
+| Navigation | `AppRouter` (including `showCameraPreview(_:)` for the camera bubble), `Notification.Name.gustyEditorDidClose` + `EditorCloseInfo`, `.gustyHotkeysDidChange` |
 | Floating UI | `FloatingPanel` (non-activating, all Spaces, excluded from capture), `Toast` |
 | Support | `Sounds`, `Motion` (Reduce Motion), `announceForAccessibility(_:)`, `Log`, `AppInfo` |
 
@@ -70,9 +80,16 @@ signatures.
     public enum Mode { case area, window, areaOrWindow }
     /// Frozen-screen picker; nil when cancelled. Area captures update Prefs.lastCaptureRect.
     public static func capture(mode: Mode) async -> Capture?
-    /// Live, adjustable region picker with a confirm button (e.g. "Record").
-    public static func selectRegion(confirmTitle: String, confirmSymbol: String,
-                                    allowFullScreenClick: Bool) async -> (rect: CGRect, screen: NSScreen)?
+    /// Live, adjustable region picker with a confirm button (e.g. "Start Scrolling Capture").
+    /// A click without a drag never selects anything. Nil when cancelled.
+    public static func selectRegion(confirmTitle: String, confirmSymbol: String) async -> (rect: CGRect, screen: NSScreen)?
+    /// The capture toolbar over the live screen (Record Screen opens it). Nil when cancelled or
+    /// when the capture failed; it reports failures the way `capture(mode:)` does.
+    public static func runCaptureToolbar() async -> CaptureToolbarOutcome?
+}
+public enum CaptureToolbarOutcome {
+    case capture(Capture)                         // a finished screenshot
+    case record(rect: CGRect, screen: NSScreen)   // hand to ScreenRecorder.start
 }
 @MainActor public enum Countdown {
     public static func run(seconds: Int, on screen: NSScreen) async -> Bool   // false if cancelled
@@ -135,11 +152,23 @@ uses that to bring a thumbnail back.
     public func cancel()                                    // stops and discards
     public func waitUntilFinished() async
 }
+@MainActor public final class CameraOverlay {
+    public static let shared: CameraOverlay
+    public var isShown: Bool
+    public func show(keepingInside area: CGRect?)   // nil: the visible frame under the pointer
+    public func hide()                              // hides now and turns the camera off
+    public func hidePreview()                       // hides after 250 ms unless a recording takes over
+}
 public enum GIFExporter {
     public static let maximumFrameCount: Int
     public static func export(videoURL: URL, fps: Int = 15, maxPixelWidth: Int = 960) async throws -> URL
 }
 ```
+`AppDelegate` wires `AppRouter.showCameraPreview` to the camera bubble. An area shows the bubble
+inside it when `Prefs.recordCamera` is on. Nil calls `hidePreview()`, unless
+`ScreenRecorder.shared.isBusy`. While a recording owns the bubble, `CameraOverlay` ignores router
+calls. The bubble's window sits one level above `.screenSaver` and never becomes key, so the
+capture overlays keep Esc and Return. It stays out of `CaptureExclusion`.
 
 ### GustyScroll
 ```swift
@@ -207,10 +236,20 @@ public enum SettingsTab: String, CaseIterable, Identifiable { case general, capt
    capture order.
 5. Capture Text takes an area, runs `TextRecognizer`, puts the text and any barcode payloads on the
    clipboard, and shows a toast.
-6. Recording takes a region from `selectRegion`, then `ScreenRecorder.start`. Stopping calls
-   `AppRouter.deliverRecording`, which moves the file to the save folder, records history, and
-   shows Quick Access. Quitting waits (up to a minute) while a recording is still finishing or
-   being delivered.
+6. Record Screen opens the capture toolbar (`CaptureSelection.runCaptureToolbar()`). Its five
+   modes are Capture Area, Capture Window, Capture Screen, Record Area and Record Screen. A
+   `.capture` outcome takes the delivery path in step 4. A `.record` outcome goes to
+   `ScreenRecorder.start`. Pressing Record Screen while a recording runs stops it instead.
+7. While you choose what to record, the toolbar calls `AppRouter.showCameraPreview` with the area
+   a recording would cover. It calls it with nil when it leaves the record modes or closes without
+   recording. After a `.record` outcome it leaves the bubble up for the recorder.
+   `ScreenRecorder.start` takes the bubble over before it builds the capture filter. If macOS
+   hasn't asked for camera access yet, the recorder asks then, after the overlays have gone. It
+   hides the bubble once the stream stops, so the bubble stays in the video to the last frame. If
+   `start` throws while the recorder isn't busy, the coordinator hides the preview.
+8. Stopping calls `AppRouter.deliverRecording`, which moves the file to the save folder and records
+   it in history. Quick Access then shows it. Quitting waits (up to a minute) while a recording is
+   still finishing or being delivered.
 
 ## Packaging
 
@@ -225,7 +264,8 @@ public enum SettingsTab: String, CaseIterable, Identifiable { case general, capt
   network access). `SANDBOX=0` uses the development-only unsandboxed entitlements instead.
 
 `scripts/verify-privacy.sh` audits the result against an entitlement allowlist and a list of
-forbidden APIs.
+forbidden APIs. The allowlist admits two device entitlements, the microphone and the camera. The
+camera entitlement and `NSCameraUsageDescription` must come together or not at all.
 
 ## Tests
 

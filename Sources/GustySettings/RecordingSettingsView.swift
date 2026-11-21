@@ -34,11 +34,8 @@ struct RecordingSettingsView: View {
                     Text(SettingsFormat.framesPerSecond(value)).tag(value)
                 }
             }
-            .help("Higher frame rates look smoother but make larger files")
             Toggle("Show cursor", isOn: $showCursor)
-                .help("Include the pointer in recordings")
             Toggle("Highlight clicks", isOn: $showClicks)
-                .help("Draw a brief ring where you click")
         } header: {
             Text("Video")
         }
@@ -47,14 +44,12 @@ struct RecordingSettingsView: View {
     private var cameraSection: some View {
         Section {
             Toggle("Show camera", isOn: $camera)
-                .help("Show your camera in a bubble while recording")
             if camera, cameraStatus.access == .denied {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     StatusLabel(text: "Camera access is off for GustyShot.", tone: .attention)
                         .font(.callout)
                     Spacer(minLength: 8)
                     Button("Open System Settings…") { SystemSettingsLink.open(SystemSettingsLink.camera) }
-                        .help("Open Privacy & Security › Camera")
                 }
             }
             Picker("Camera", selection: $cameraDevice) {
@@ -86,7 +81,6 @@ struct RecordingSettingsView: View {
                         .font(.callout)
                     Spacer(minLength: 8)
                     Button("Open System Settings…") { SystemSettingsLink.open(SystemSettingsLink.microphone) }
-                        .help("Open Privacy & Security › Microphone")
                 }
             }
             Toggle("Record system audio", isOn: $systemAudio)

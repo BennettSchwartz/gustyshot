@@ -24,7 +24,10 @@ menu bar.
 - **Never log user content** (image data, recognized text, file names) with `.public` privacy.
 - **Stay inside the App Sandbox** (`Support/GustyShot.entitlements`). Write only to
   `SaveLocation.currentFolder()`, the container, the temporary directory, or locations the user
-  picks in a panel. Don't add entitlements or privacy usage descriptions.
+  picks in a panel. The only device entitlements are the microphone
+  (`com.apple.security.device.audio-input` with `NSMicrophoneUsageDescription`) and the camera
+  (`com.apple.security.device.camera` with `NSCameraUsageDescription`). Don't add any other
+  entitlement or privacy usage description.
 - **Check your work.** `make verify-privacy` must pass.
 
 ### Copyright
@@ -40,6 +43,8 @@ SF Symbols and system sounds are fine. Gradients and presets must be original.
 - Use SF Symbols and semantic colours.
 - Support the full keyboard and VoiceOver.
 - Honour Reduce Motion and Reduce Transparency.
+- Keep visible copy minimal: labels, short tooltips, state, warnings and errors. Capture overlays
+  show no instructional hints. VoiceOver help and announcements carry the key instructions.
 
 See `docs/DESIGN.md` for the details.
 
@@ -68,7 +73,8 @@ See `docs/DESIGN.md` for the details.
   isn't part of the Command Line Tools, so `@State` doesn't compile there. Keep view state in an
   `ObservableObject` held with `@StateObject` or `@ObservedObject`. `@Observable` does compile.
 - **Capture exclusion.** Transient overlay windows must not show up in captures. Use
-  `FloatingPanel` or `CaptureExclusion.exclude`.
+  `FloatingPanel` or `CaptureExclusion.exclude`. The camera bubble (`CameraOverlay`) is the one
+  exception: it belongs in recordings, so it stays capturable.
 - **Module boundaries.** Feature modules import only `GustyCore`. Cross-module calls go through the
   `AppRouter.shared` closures, which the app target wires in `AppDelegate`. Feature modules never
   import each other.

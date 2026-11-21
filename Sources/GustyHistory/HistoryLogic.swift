@@ -311,7 +311,7 @@ enum HistoryText {
         return parts.joined(separator: ", ")
     }
 
-    /// "Area Screenshot — Nov 9, 2026 at 3:42 PM": the Quick Look title and the tile's tooltip.
+    /// "Area Screenshot, Nov 9, 2026 at 3:42 PM": the Quick Look title and the tile's tooltip.
     static func displayTitle(for item: HistoryItem, locale: Locale = .current) -> String {
         let formatter = DateFormatter()
         formatter.locale = locale

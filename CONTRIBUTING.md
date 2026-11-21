@@ -68,8 +68,14 @@ request.
 
 The app must work inside the App Sandbox with the entitlements in
 `Support/GustyShot.entitlements`. Write only to `SaveLocation.currentFolder()`, the app's container,
-the temporary directory, or a location the user picked in an open or save panel. Don't add
-entitlements or `NS…UsageDescription` keys. The privacy audit uses an allowlist and will fail.
+the temporary directory, or a location the user picked in an open or save panel.
+
+The only device entitlements are the microphone (`com.apple.security.device.audio-input`) and the
+camera (`com.apple.security.device.camera`). Each one comes with its usage description
+(`NSMicrophoneUsageDescription`, `NSCameraUsageDescription`). `scripts/verify-privacy.sh` requires
+the camera entitlement and `NSCameraUsageDescription` together or neither. Don't add any other
+entitlement or `NS…UsageDescription` key. The privacy audit checks an allowlist and fails on
+anything else.
 
 ### Design
 
@@ -80,7 +86,9 @@ Follow [docs/DESIGN.md](docs/DESIGN.md):
 - SF Symbols and semantic colours.
 - Full keyboard and VoiceOver support.
 - Respect Reduce Motion and Reduce Transparency.
-- Follow the Human Interface Guidelines for text, menus and alerts.
+- Follow the Human Interface Guidelines for text, menus, alerts and permissions.
+- Keep visible copy minimal. Capture overlays show no instructional hints, and VoiceOver help
+  carries the key instructions.
 
 ### Copyright
 
@@ -98,12 +106,12 @@ GustyShot is a SwiftPM package with one module per feature. See
 |---|---|
 | `GustyShot` | The executable: menu bar item, capture coordinator, and wiring of every module |
 | `GustyCore` | Shared models and services: `Capture`, preferences, export, history store, geometry, floating panels, toasts |
-| `GustyCapture` | ScreenCaptureKit capture, frozen-screen area/window picker, live region picker, countdown |
+| `GustyCapture` | ScreenCaptureKit capture, frozen-screen area/window picker, live region picker, capture toolbar, countdown |
 | `GustyAnnotate` | Annotation editor, document model and renderer |
 | `GustyQuickAccess` | Floating post-capture thumbnails |
 | `GustyPin` | Always-on-top pinned images |
 | `GustyHistory` | History browser window |
-| `GustyRecord` | Screen recording (MP4) and GIF export |
+| `GustyRecord` | Screen recording (MP4) with the camera bubble, and GIF export |
 | `GustyScroll` | Scrolling capture and image stitching |
 | `GustyText` | On-device text recognition and QR/barcode decoding |
 | `GustySettings` | Settings window, global shortcuts, onboarding, launch at login |
@@ -121,8 +129,9 @@ open an issue first.
 - `Capture.image` is in pixels, and `Capture.scale` is pixels per point.
 - UI types are `@MainActor`. Prefer async/await to callbacks. Do heavy image work off the main
   actor.
-- Transient overlay windows (HUDs, thumbnails, toasts) must not show up in captures. Use
-  `FloatingPanel`, or call `CaptureExclusion.exclude(_:)`.
+- Transient overlay windows (HUDs, thumbnails, toasts, recording controls) must not show up in
+  captures. Use `FloatingPanel`, or call `CaptureExclusion.exclude(_:)`. The camera bubble
+  (`CameraOverlay`) is the exception: it belongs in recordings, so it stays capturable.
 - Module-private preferences use keys prefixed with the module name (`"annotate.lastColor"`).
   Shared preferences go through `Prefs`.
 - The package builds with the Swift 6 toolchain in **Swift 5 language mode**.
@@ -141,9 +150,10 @@ an `ObservableObject` held with `@StateObject` or `@ObservedObject` instead. `@O
 - [ ] `make verify-privacy` passes.
 - [ ] No new dependencies, entitlements, privacy prompts or network, Accessibility or scripting
       APIs.
-- [ ] UI changes checked in Light and Dark appearance, with Reduce Motion on, and with VoiceOver.
+- [ ] UI changes checked in Light and Dark appearance, with Reduce Motion on, with Increase
+      Contrast on, and with VoiceOver.
 - [ ] Every new control works from the keyboard, and icon-only buttons have an accessibility label
       and a tooltip.
-- [ ] Docs updated if behaviour, a public API or a default changed: README, `docs/ARCHITECTURE.md`,
-      `docs/DESIGN.md`.
+- [ ] Docs updated if behaviour, a public API, a default or a shortcut changed: README, `CLAUDE.md`,
+      `docs/ARCHITECTURE.md` and `docs/DESIGN.md`.
 - [ ] All of it is your own original work.
