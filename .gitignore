@@ -1,0 +1,38 @@
+# SwiftPM
+.build/
+.swiftpm/
+
+# App bundle and intermediate build products (build-app.sh writes the .app, compiled icons
+# and .iconset/.icns files here). Source artwork lives in Support/ and assets/ and is tracked.
+build/
+
+# Xcode (optional: used only for actool / Icon Composer; there is no Xcode project)
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+xcuserdata/
+*.xcuserstate
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Editors and local tooling
+.vscode/
+.idea/
+*.swp
+.claude/settings.local.json
+
+# Secrets: never commit keys, certificates or credentials
+*.pem
+*.p12
+*.p8
+*.key
+*.cer
+*.mobileprovision
+*.provisionprofile
+id_*
+.env
+.env.*

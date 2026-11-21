@@ -1,0 +1,234 @@
+# Architecture
+
+GustyShot is a SwiftPM package with one module per feature. It has no Xcode project and no
+third-party dependencies.
+
+```
+GustyShot (executable)  menu bar item, capture flows; the only target that imports feature modules
+ ├─ GustyCapture        ScreenCaptureKit capture, frozen-screen area/window picker, region picker, countdown
+ ├─ GustyAnnotate       annotation editor, document model, renderer
+ ├─ GustyQuickAccess    floating post-capture thumbnails
+ ├─ GustyPin            always-on-top pinned images
+ ├─ GustyHistory        history browser window
+ ├─ GustyRecord         screen recording (MP4) + GIF export
+ ├─ GustyScroll         scrolling capture + stitching
+ ├─ GustyText           on-device OCR + QR/barcode decoding (Vision)
+ ├─ GustySettings       Settings window, global hotkeys, onboarding, launch at login
+ └─ GustyCore           shared models & services; every module depends on it
+```
+
+## Rules
+
+- **Dependencies.** Feature modules depend only on `GustyCore`. When one feature needs another, it
+  calls a closure on `AppRouter.shared`. `AppDelegate.wireRouter()` in the app target assigns every
+  closure at launch. The defaults do nothing (GIF export throws), so each module can be exercised
+  alone.
+- **Coordinates.** Public APIs exchange screen rectangles in AppKit global coordinates (origin at
+  the bottom-left of the primary display). `ScreenGeometry` converts them to Quartz, display-local
+  and pixel coordinates.
+- **Pixels and points.** `Capture.image` is in pixels, `Capture.scale` is pixels per point, and
+  `Capture.pointSize` is the on-screen size.
+- **Concurrency.** UI types are `@MainActor`. Encoding, resampling, stitching, OCR and GIF export
+  run off the main actor.
+- **Capture exclusion.** Transient windows (HUDs, thumbnails, toasts, recording controls) are
+  `FloatingPanel`s or call `CaptureExclusion.exclude(_:)`, so they never appear in captures or
+  recordings. Pins are deliberately not excluded.
+- **No resources.** Every image is an SF Symbol or drawn in code. The app icon is built separately
+  by `scripts/build-app.sh`.
+
+## GustyCore
+
+| Area | Types |
+|---|---|
+| Models | `Capture`, `CaptureKind`, `RecordingResult`, `GustyError` |
+| Preferences | `Prefs` (typed accessors; `Prefs.Key` for `@AppStorage`), `QuickAccessSide`, `KeyCombo`, `HotkeyAction` (titles, symbols, `defaultCombo`) |
+| Files & images | `ImageFormat`, `ImageEncoder`, `ImageOps`, `FileNamer` (name templates), `SaveLocation` (default folder, security-scoped custom folder) |
+| Export | `CaptureExporter` (save, overwrite, temporary files, clipboard, recordings), `ClipboardImage` (encode off the main actor, write on it) |
+| History | `HistoryStore` (`@MainActor`, `ObservableObject`), `HistoryItem` |
+| Screens | `ScreenGeometry`, `NSScreen.displayID`, `NSScreen.underMouse`, `CaptureExclusion` |
+| Navigation | `AppRouter`, `Notification.Name.gustyEditorDidClose` + `EditorCloseInfo`, `.gustyHotkeysDidChange` |
+| Floating UI | `FloatingPanel` (non-activating, all Spaces, excluded from capture), `Toast` |
+| Support | `Sounds`, `Motion` (Reduce Motion), `announceForAccessibility(_:)`, `Log`, `AppInfo` |
+
+## Module APIs
+
+These are the public entry points the app target uses. The sources are the reference for exact
+signatures.
+
+### GustyCapture
+```swift
+@MainActor public enum ScreenCapture {
+    public static func hasPermission() -> Bool
+    @discardableResult public static func requestPermission() -> Bool
+    public static func openPrivacySettings()
+    public static func captureScreen(_ screen: NSScreen, kind: CaptureKind = .fullscreen) async throws -> Capture
+    public static func captureRect(_ rect: CGRect, kind: CaptureKind = .previousArea) async throws -> Capture
+    public static func captureWindow(_ windowID: CGWindowID) async throws -> Capture
+    public static func captureImage(of rect: CGRect, on screen: NSScreen) async throws -> CGImage  // raw frame
+}
+@MainActor public enum CaptureSelection {
+    public enum Mode { case area, window, areaOrWindow }
+    /// Frozen-screen picker; nil when cancelled. Area captures update Prefs.lastCaptureRect.
+    public static func capture(mode: Mode) async -> Capture?
+    /// Live, adjustable region picker with a confirm button (e.g. "Record").
+    public static func selectRegion(confirmTitle: String, confirmSymbol: String,
+                                    allowFullScreenClick: Bool) async -> (rect: CGRect, screen: NSScreen)?
+}
+@MainActor public enum Countdown {
+    public static func run(seconds: Int, on screen: NSScreen) async -> Bool   // false if cancelled
+}
+```
+
+### GustyAnnotate
+```swift
+@MainActor public enum AnnotationEditor {
+    /// `sourceURL`: the saved file that Save overwrites (nil: Save creates a new file).
+    public static func open(_ capture: Capture, sourceURL: URL?)
+    public static var hasUnsavedChanges: Bool
+}
+public enum AnnotationRenderer {           // pure CoreGraphics, thread-safe
+    public static func render(_ document: AnnotationDocument) -> CGImage?
+    public static func outputPixelSize(of document: AnnotationDocument) -> CGSize
+}
+// Value-type model: AnnotationDocument, Annotation, AnnotationKind, AnnotationStyle, RGBAColor,
+// ColorSwatch, BackdropSettings, BackdropFill, BackdropGradient, BackdropAspect, BackdropLayout.
+```
+When an editor closes, it posts `.gustyEditorDidClose` with `EditorCloseInfo` keys. Quick Access
+uses that to bring a thumbnail back.
+
+### GustyQuickAccess
+```swift
+@MainActor public final class QuickAccess {
+    public static let shared: QuickAccess
+    public func show(_ capture: Capture, savedURL: URL?)
+    public func show(recording: RecordingResult, savedURL: URL?)
+    public func dismissAll()
+    public var hasCards: Bool
+    @discardableResult public func focusLatest() -> Bool   // keyboard focus without activating the app
+}
+```
+
+### GustyPin
+```swift
+@MainActor public enum Pins {
+    public static func pin(_ capture: Capture)   // over capture.sourceRect if on screen, else centred under the pointer
+    public static func closeAll()
+}
+```
+
+### GustyHistory
+```swift
+@MainActor public enum HistoryWindow { public static func show() }
+```
+
+### GustyRecord
+```swift
+@MainActor public final class ScreenRecorder: ObservableObject {
+    public static let shared: ScreenRecorder
+    @Published public private(set) var isRecording: Bool
+    @Published public private(set) var elapsed: TimeInterval
+    @Published public private(set) var isFinishing: Bool   // from Stop until deliverRecording is called
+    public var isBusy: Bool                                 // starting or recording
+    public var hasPendingWork: Bool                         // isBusy || isFinishing
+    public func start(rect: CGRect, screen: NSScreen) async throws
+    public func stop()                                      // finishes, then AppRouter.shared.deliverRecording(_:)
+    public func cancel()                                    // stops and discards
+    public func waitUntilFinished() async
+}
+public enum GIFExporter {
+    public static let maximumFrameCount: Int
+    public static func export(videoURL: URL, fps: Int = 15, maxPixelWidth: Int = 960) async throws -> URL
+}
+```
+
+### GustyScroll
+```swift
+@MainActor public enum ScrollingCapture {
+    /// The user scrolls inside `rect`; frames come from `frameProvider` and are stitched live.
+    /// Returns a `.scrolling` capture, or nil if cancelled or nothing was captured.
+    public static func run(rect: CGRect, screen: NSScreen,
+                           frameProvider: @escaping @MainActor (CGRect, NSScreen) async throws -> CGImage) async -> Capture?
+}
+public enum ScrollStitcher { public static func stitch(_ frames: [CGImage]) -> CGImage? }
+public final class ScrollStitchSession { /* incremental: addFrame(_:) -> Outcome, result(), preview(...) */ }
+```
+
+### GustyText
+```swift
+public enum TextRecognizer {
+    public struct Result: Sendable, Equatable { public var text: String; public var barcodes: [String]; public var isEmpty: Bool }
+    public static func recognize(in image: CGImage) async throws -> Result   // always off the main actor
+}
+```
+
+### GustySettings
+```swift
+@MainActor public final class HotkeyCenter: ObservableObject {
+    public static let shared: HotkeyCenter
+    public var handler: (HotkeyAction) -> Void
+    @Published public private(set) var failedActions: Set<HotkeyAction>   // combos another app owns
+    public private(set) var isSuspended: Bool
+    public func start()                       // registers from Prefs; re-registers on .gustyHotkeysDidChange
+    public func setSuspended(_ suspended: Bool)
+}
+public enum SettingsTab: String, CaseIterable, Identifiable { case general, capture, shortcuts, recording, privacy, about }
+@MainActor public enum SettingsWindow { public static func show(tab: SettingsTab? = nil) }
+@MainActor public enum OnboardingWindow { public static func show(); public static func resetSetup() }
+@MainActor public enum LaunchAtLogin {
+    public static var isEnabled: Bool { get set }   // SMAppService.mainApp
+    public static func openLoginItemsSettings()
+}
+```
+
+## The app target
+
+| File | Role |
+|---|---|
+| `main.swift` | Registers preference defaults, handles `--self-test`, starts `NSApplication` as an accessory (menu bar) app |
+| `AppDelegate.swift` | Main menu for standard key equivalents, `AppRouter` wiring, hotkeys, status item, onboarding on first launch (`--show-welcome`, `--reset-setup`), quitting safely while work is in flight |
+| `CaptureCoordinator.swift` | Runs every `HotkeyAction` and delivers captures and recordings |
+| `StatusItemController.swift` | The menu bar extra and its `NSMenu` (recording state, shortcut key equivalents) |
+| `Housekeeping.swift` | History retention and temporary-file cleanup |
+| `TextRecognitionWarmUp.swift` | Runs one tiny recognition in the background shortly after launch, so the first Capture Text doesn't wait for Vision to load its models |
+| `SelfTest.swift` | `GustyShot --self-test`: headless checks with no windows and no permission prompts |
+
+## Capture flow
+
+1. A hotkey or menu item calls `CaptureCoordinator.perform(_:)`.
+2. Without Screen Recording permission (`ScreenCapture.hasPermission()`), the onboarding window
+   opens instead.
+3. The coordinator produces a `Capture`. Area and Window use `CaptureSelection.capture(mode:)`.
+   Full screen and the self-timer capture the screen under the pointer. Previous Area reuses
+   `Prefs.lastCaptureRect`. Scrolling uses `selectRegion` followed by `ScrollingCapture.run`. Then
+   it applies `applyingOutputPreferences()`.
+4. Delivery: sound, then save (if enabled), then clipboard (if enabled), then
+   `HistoryStore.record`, then Quick Access or the editor (per preferences). Resampling and encoding
+   run off the main actor. Overlapping deliveries publish (clipboard, history, Quick Access) in
+   capture order.
+5. Capture Text takes an area, runs `TextRecognizer`, puts the text and any barcode payloads on the
+   clipboard, and shows a toast.
+6. Recording takes a region from `selectRegion`, then `ScreenRecorder.start`. Stopping calls
+   `AppRouter.deliverRecording`, which moves the file to the save folder, records history, and
+   shows Quick Access. Quitting waits (up to a minute) while a recording is still finishing or
+   being delivered.
+
+## Packaging
+
+`scripts/build-app.sh` (run by `make app`) does the following:
+
+- Builds the `GustyShot` product.
+- Assembles `build/GustyShot.app` from `Support/Info.plist` (`LSUIElement`, so there's no Dock
+  icon).
+- Compiles the icon, using `actool` on `Support/AppIcon.icon` when Xcode is present and
+  `scripts/make-icon.swift` otherwise.
+- Signs with the hardened runtime and `Support/GustyShot.entitlements` (App Sandbox without
+  network access). `SANDBOX=0` uses the development-only unsandboxed entitlements instead.
+
+`scripts/verify-privacy.sh` audits the result against an entitlement allowlist and a list of
+forbidden APIs.
+
+## Tests
+
+Swift Testing suites cover `GustyCore`, `GustyCapture`, `GustyAnnotate`, `GustyScroll`,
+`GustyText`, `GustyRecord` and `GustySettings` (`Tests/<Module>Tests`). They run headless and
+need no permissions. Run them with `make test`.

@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build, test and verify privacy
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: swift --version
+
+      - name: Build
+        run: swift build
+
+      - name: Test
+        run: make test
+
+      - name: Build app bundle (sandboxed, ad-hoc signed)
+        run: make app SANDBOX=1 SIGN_IDENTITY=-
+
+      - name: Verify privacy
+        run: ./scripts/verify-privacy.sh build/GustyShot.app
