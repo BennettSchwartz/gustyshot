@@ -5,85 +5,87 @@
 <h1 align="center">GustyShot</h1>
 
 <p align="center">
-  A private, open-source screenshot and screen-recording app for the macOS menu bar.<br>
-  Built for macOS 26 with Liquid Glass. The App Sandbox makes sure it can never send anything off your Mac.
+  <a href="https://github.com/BennettSchwartz/gustyshot/actions/workflows/ci.yml"><img src="https://github.com/BennettSchwartz/gustyshot/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/macOS-26%2B-000000?logo=apple&logoColor=white" alt="macOS 26 or later">
+  <img src="https://img.shields.io/badge/Swift-6.2%2B-F05138?logo=swift&logoColor=white" alt="Swift 6.2 or later">
+  <img src="https://img.shields.io/badge/network%20access-none-2ea44f" alt="Network access: none">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a>
+</p>
+
+<p align="center">
+  GustyShot takes screenshots and screen recordings from the macOS menu bar.<br>
+  macOS itself keeps it offline: the App Sandbox blocks every network connection the app could make.
 </p>
 
 ## Features
 
-**Capture**
+**Capturing**
 
-- **Area, window, full screen, or the previous area.** The screen freezes the moment you press the
-  shortcut, so open menus, hover states and video frames stay put while you select. A size badge
-  follows the selection, and an optional pixel magnifier (Settings › Capture) helps with exact edges.
-- **Precise selection.** Hold <kbd>Shift</kbd> for a square, <kbd>Option</kbd> to draw from the
-  centre, <kbd>Space</kbd> while dragging to move the selection. Arrow keys nudge it, and
-  <kbd>Return</kbd> confirms. Before you drag, <kbd>Space</kbd> switches to window mode, and
-  <kbd>Tab</kbd> steps through the windows on screen. Window captures can keep or drop the shadow.
-- **Capture Text.** Select an area and its text, plus the contents of any QR code or barcode, goes
-  to the clipboard. Recognition runs on your Mac with Apple's Vision framework.
-- **Scrolling capture.** Pick a region and scroll it yourself. GustyShot stitches the frames as you
-  go and keeps sticky headers and footers once. You do the scrolling, so it needs no Accessibility
+- **Area, window, full screen or previous area.** GustyShot freezes the screen the moment you press
+  the shortcut, so open menus and hover states stay put while you select. A size badge follows your
+  selection, and an optional pixel magnifier in Settings › Capture helps you hit exact edges.
+- **Precise selection.** Hold <kbd>Shift</kbd> for a square or <kbd>Option</kbd> to draw from the
+  centre. Hold <kbd>Space</kbd> while dragging to move the selection, and nudge it with the arrow
+  keys. Before you drag, <kbd>Space</kbd> switches to window mode and <kbd>Tab</kbd> steps through
+  the windows on screen. Window captures keep or drop the shadow, as you prefer.
+- **Text recognition.** Select an area and GustyShot copies its text to the clipboard, along with
+  the contents of any QR code or barcode. Apple's Vision framework does the work on your Mac.
+- **Scrolling capture.** Pick a region and scroll it yourself while GustyShot stitches the frames
+  and keeps sticky headers in one piece. You do the scrolling, so GustyShot needs no Accessibility
   permission.
-- **Screen recording** of a region or a whole screen to MP4. You can add microphone and system
-  audio, the cursor and click highlights, and choose the frame rate. A recording's thumbnail can
-  export it as an animated GIF.
-- **Self-timer** for full-screen captures, with a countdown you can cancel with <kbd>Esc</kbd>.
+- **Screen recording** of a region or a whole screen to MP4, with microphone and system audio if you
+  want them. Settings › Recording holds the frame rate and click highlights. Export any recording as
+  an animated GIF from its thumbnail.
+- **Self-timer** for full-screen captures. Press <kbd>Esc</kbd> to cancel the countdown.
+- **Global shortcuts** for every action. Record your own in Settings, or hand GustyShot the standard
+  macOS screenshot keys (see [Default shortcuts](#default-shortcuts)).
 
-**After the capture**
+**Working with captures**
 
-- **Floating thumbnail.** Click it to mark the capture up (or to play a recording), drag it into
-  any app to share the file, or flick it toward the screen edge to dismiss it. Hover to copy, save,
-  show in Finder, pin, or export a GIF. **Show Latest Thumbnail** in the menu reaches it from the
-  keyboard and VoiceOver.
-- **Annotation editor** with arrow, line, rectangle, ellipse, pen, highlighter, text, numbered
-  steps, redaction (pixelate or blur, baked into the pixels), spotlight and crop. Every tool has a
-  one-letter shortcut, and undo and redo cover every change. A **backdrop** adds a gradient, a
-  solid colour or transparency around the image, with padding, rounded corners, a shadow and a
-  fixed aspect ratio. Copy, save as PNG, JPEG or HEIC, share, or pin the result.
-- **Pin to screen.** Keep a capture, or the image on the clipboard, floating above other windows.
-  Zoom it, fade it, or lock its position.
-- **History.** Browse, search and filter recent captures and recordings, and reopen, copy, pin or
-  save them again. History stays in the app's private container and expires after the period you
-  choose. You can also turn it off.
-
-**Everyday use**
-
-- **Global shortcuts** for every action, recorded in Settings. You can also hand GustyShot the
-  standard <kbd>⇧⌘3</kbd>, <kbd>⇧⌘4</kbd> and <kbd>⇧⌘5</kbd> shortcuts (see
-  [Default shortcuts](#default-shortcuts)).
-- **You choose what happens after each capture:** save a file, copy it, show the thumbnail, or
-  open the editor. File names come from a template (`{date}`, `{time}`, `{kind}`, `{app}`,
-  `{timestamp}`).
-- **Built for keyboard and VoiceOver use.** The app also follows Reduce Motion, Reduce
-  Transparency, and Light and Dark appearance.
+- **Floating thumbnail.** Click it to mark up the capture or play a recording. Drag it into any app
+  to share the file, or flick it toward the screen edge to dismiss it. Hover over it to copy, save,
+  pin or export a GIF. **Show Latest Thumbnail** in the menu brings it within reach of the keyboard
+  and VoiceOver.
+- **Annotation editor.** Draw arrows, lines, rectangles, ellipses, freehand strokes, highlights,
+  text and numbered steps. Redact with pixelate or blur, which the editor bakes into the pixels, and
+  finish with spotlight and crop. Every tool has a one-letter shortcut, and undo covers every change.
+  Copy the result, save it, share it or pin it.
+- **Backdrops.** Place a capture on a gradient or a solid colour, then adjust the padding, corner
+  radius, shadow and aspect ratio.
+- **Pin to screen.** Float a capture, or the image on your clipboard, above other windows. Zoom it,
+  change its opacity, lock its position or copy it.
+- **History.** Search and filter recent captures and recordings, then reopen, copy, pin or save any
+  of them. History lives in the app's private container and expires on your schedule. You can
+  also switch it off.
+- **Your choice after each capture.** Save a file, copy the image, show the thumbnail or open the
+  editor. A template sets file names using `{date}`, `{time}`, `{kind}`, `{app}` and `{timestamp}`.
+- **Keyboard and VoiceOver** reach every feature. GustyShot respects Reduce Motion and Reduce
+  Transparency, and it adapts to Light and Dark Mode.
 
 ## Why you can trust it
 
 | | |
 |---|---|
-| **No network access, enforced by macOS** | The app runs in the App Sandbox **without** the `network.client`/`network.server` entitlements, so the OS refuses every connection it tries to make. |
-| **Asks for one permission** | Screen & System Audio Recording, which every screenshot app needs. The microphone is requested only if you turn on "Record microphone". |
-| **No Accessibility / Input Monitoring** | Global shortcuts use the Carbon hot-key API, which needs no permission. Nothing watches your keyboard. |
-| **No dependencies, no analytics, no updater** | The package uses Apple frameworks only, and all of its code is in this repository. |
-| **Your files stay yours** | Captures save to `~/Pictures/GustyShot` (or a folder you pick). History lives in the app's private container and expires after the period you choose. |
+| **macOS blocks all network access** | GustyShot runs in the App Sandbox without the `network.client` or `network.server` entitlement, so the system refuses every connection the app attempts. |
+| **One permission** | GustyShot needs Screen & System Audio Recording, like every screenshot app. It asks for the microphone only when you turn on "Record microphone". |
+| **Nothing watches your keyboard** | Global shortcuts use the Carbon hot-key API, which works without Accessibility or Input Monitoring access. |
+| **Apple frameworks only** | The package depends on Apple frameworks alone, and this repository holds every line of code that runs. GustyShot collects no analytics. |
+| **Your files stay on your Mac** | Captures save to `~/Pictures/GustyShot` or a folder you pick. History lives in the app's private container and expires on your schedule. |
 
-You can check all of this yourself:
+Check it yourself:
 
 ```sh
-make verify-privacy   # builds the app, checks its entitlements against an allowlist, and scans it for
-                      # networking, Input Monitoring, Accessibility, scripting and process-spawning APIs
+make verify-privacy   # builds the app, then audits its entitlements and the APIs it links
 ```
 
 ## Requirements
 
 - macOS 26 or later.
-- Swift 6.2 or later. The Command Line Tools are enough (`xcode-select --install`).
-- Xcode is optional. When it's installed, the build compiles the layered Liquid Glass app icon
-  (`Support/AppIcon.icon`, editable in Icon Composer) with `actool`. Without Xcode, the build uses a
-  flat version of the icon drawn by `scripts/make-icon.swift`.
+- Swift 6.2 or later. The Command Line Tools cover it (`xcode-select --install`). If you have
+  Xcode, the build also compiles the layered Liquid Glass icon (`Support/AppIcon.icon`) with
+  `actool`. Without Xcode, the build draws a flat version of the icon instead.
 
-## Build & install
+## Build and install
 
 ```sh
 make app               # build/GustyShot.app: release build, sandboxed and signed
@@ -95,8 +97,8 @@ make signing-identity  # one-time setup, see below
 make clean
 ```
 
-Build options, such as a debug build or a non-sandboxed development variant, are listed at the top
-of [`scripts/build-app.sh`](scripts/build-app.sh).
+The top of [`scripts/build-app.sh`](scripts/build-app.sh) lists the build options, such as a debug
+build or an unsandboxed development variant.
 
 **Keep the Screen Recording permission across rebuilds.** macOS ties the permission to the app's
 code signature. Ad-hoc builds get a new signature every time, so macOS asks again after each
@@ -107,45 +109,45 @@ make signing-identity   # creates a local, self-signed "GustyShot Local Signing"
 ```
 
 From then on, `make app` signs with that identity and the permission survives rebuilds. The key
-stays on your Mac, in your login keychain, and is trusted only for code signing.
+stays in your login keychain, and macOS trusts it for code signing only.
 
 To see the welcome screen again, run `open build/GustyShot.app --args --show-welcome`. To start
-setup over, with default shortcuts, use `--reset-setup` instead.
+setup over with the default shortcuts, use `--reset-setup` instead.
 
 ## Default shortcuts
 
-The defaults are ⌥⇧⌘ plus a number. They don't clash with the macOS shortcuts, so you don't have
-to turn anything off. They also include ⌘, so they never get in the way of typing. (On many
-keyboards, ⌥ and ⌥⇧ combinations type characters such as €, ° or \\.)
+The defaults use ⌥⇧⌘ plus a number. They stay clear of the macOS screenshot shortcuts, and because
+they include ⌘, they never interfere with typing. On many keyboards, ⌥ and ⌥⇧ combinations type
+characters such as € or °.
 
 | Action | Shortcut |
 |---|---|
 | Capture Text | ⌥⇧⌘2 |
-| Capture Full Screen | ⌥⇧⌘3 |
-| Capture Area (<kbd>Space</kbd> for a window) | ⌥⇧⌘4 |
+| Capture Full Screen | ⌥⇧⌘3, or ⇧⌘3 with standard keys |
+| Capture Area (<kbd>Space</kbd> for a window) | ⌥⇧⌘4, or ⇧⌘4 with standard keys |
 | Capture Window | ⌥⇧⌘5 |
 | Capture Previous Area | ⌥⇧⌘6 |
 | Capture Scrolling Area | ⌥⇧⌘7 |
-| Record Screen (press again to stop) | ⌥⇧⌘8 |
+| Record Screen (press again to stop) | ⌥⇧⌘8, or ⇧⌘5 with standard keys |
 
-Capture Full Screen with Timer, Pin Clipboard Image and Show History have no default shortcut. You
-can assign one, or change any shortcut, in Settings › Shortcuts.
+The other actions start without a shortcut. Assign one, or change any shortcut, in
+Settings › Shortcuts.
 
-**Prefer the familiar keys?** The welcome screen, and Settings › Shortcuts › Standard Shortcuts,
-can switch GustyShot to **⇧⌘3** for full screen, **⇧⌘4** for an area (<kbd>Space</kbd> for a
-window) and **⇧⌘5** for recording. macOS answers those keys itself until you turn off its own
-versions in System Settings › Keyboard › Keyboard Shortcuts › Screenshots. GustyShot checks that
-setting and links you to it.
+**Prefer the standard keys?** The welcome screen and Settings › Shortcuts can switch GustyShot to
+the standard keys shown above. macOS answers its own screenshot shortcuts until you turn them off in
+System Settings › Keyboard › Keyboard Shortcuts › Screenshots, and GustyShot checks that setting
+for you.
 
 ## Permissions
 
-| Permission | When it's asked for |
+| Permission | When GustyShot asks |
 |---|---|
-| Screen & System Audio Recording | Required to capture anything. The welcome screen explains it and opens the right System Settings pane. Without it, the menu, Settings and History still work. |
-| Microphone | Only the first time you record with "Record microphone" turned on. |
-| Login Items | Only if you turn on "Launch at login". macOS may ask you to approve it in System Settings › General › Login Items. |
+| Screen & System Audio Recording | GustyShot needs it for every capture. The welcome screen explains why and opens the right System Settings pane. Without it, everything except capturing keeps working. |
+| Microphone | The first time you record after you turn on "Record microphone". |
 
-GustyShot never asks for Accessibility, Input Monitoring, Automation or Full Disk Access.
+If you turn on "Launch at login", macOS may ask you to approve GustyShot in the Login Items section
+of System Settings. GustyShot never asks for Accessibility, Input Monitoring, Automation or Full
+Disk Access.
 
 ## Project layout
 
@@ -169,15 +171,15 @@ docs/                 architecture and design notes
 ```
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers the module contracts and the capture flow.
-[docs/DESIGN.md](docs/DESIGN.md) covers the Liquid Glass and Human Interface Guidelines rules the UI
-follows.
+[docs/DESIGN.md](docs/DESIGN.md) covers the Liquid Glass and Human Interface Guidelines rules that the
+UI follows.
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first. It covers
-building, testing, and the privacy and design rules every change has to keep.
+We welcome issues and pull requests. Read [CONTRIBUTING.md](CONTRIBUTING.md) first. It covers
+the build and test workflow plus the privacy and design rules every change has to keep.
 
 ## License
 
-MIT. See [LICENSE](LICENSE). GustyShot is an independent project, written from scratch, and is
-not affiliated with any other screenshot app.
+GustyShot uses the MIT License (see [LICENSE](LICENSE)). It's an independent project, and all of
+its code is original.
