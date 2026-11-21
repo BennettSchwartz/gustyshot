@@ -32,7 +32,7 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
 
     @Test func titles() {
         let titles = CaptureToolbarMode.allCases.map(\.title)
-        #expect(titles == ["Capture Area", "Capture Window", "Capture Screen", "Record Area", "Record Screen"])
+        #expect(titles == ["Capture Area", "Capture Window", "Capture Full Screen", "Record Area", "Record Screen"])
     }
 
     @Test func everySymbolExists() {
@@ -149,6 +149,17 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
         let glassTop: CGFloat = frame.maxY - CaptureToolbarLayout.outerPadding
         #expect(glassTop == 92)
         #expect(frame.midX == short.midX)
+    }
+
+    @Test func glassFrameLeavesOutThePadding() {
+        let visible = CGRect(x: 0, y: 70, width: 1440, height: 800)
+        let frame = CaptureToolbarLayout.toolbarFrame(size: size, screenFrame: mainScreen, visibleFrame: visible)
+        let glass = CaptureToolbarLayout.glassFrame(toolbarFrame: frame)
+        let padding = CaptureToolbarLayout.outerPadding
+        #expect(glass.minY == 94)
+        #expect(glass.width == size.width - 2 * padding)
+        #expect(glass.height == size.height - 2 * padding)
+        #expect(glass.midX == frame.midX)
     }
 
     @Test func windowBadgeOnTheVisiblePartOfTheWindow() {
@@ -603,15 +614,29 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
         #expect(microphone.entries == expected)
     }
 
-    @Test func cameraSubmenuListsCamerasThenSizes() throws {
+    @Test func cameraSubmenuListsCamerasThenSizesThenPositions() throws {
         let entries = Self.section("Recording", in: Self.options().menuEntries)
         let camera = try #require(Self.submenu("Camera", in: entries))
         #expect(camera.enabled)
-        #expect(Self.titles(camera.entries) == ["Default", "FaceTime HD Camera", "Small", "Medium", "Large"])
+        #expect(Self.titles(camera.entries) == [
+            "Default", "FaceTime HD Camera", "Small", "Medium", "Large",
+            "Bottom Left", "Bottom Right", "Top Left", "Top Right",
+        ])
         #expect(Self.checkedTitles(camera.entries) == ["Default", "Large"])
-        #expect(Self.headers(camera.entries) == ["Size"])
+        #expect(Self.headers(camera.entries) == ["Size", "Position"])
         #expect(camera.entries.contains(.item("FaceTime HD Camera", checked: false, option: .camera("cam"))))
         #expect(camera.entries.contains(.item("Small", checked: false, option: .cameraSize(.small))))
+    }
+
+    @Test func positionItemsMoveTheBubbleToEachCorner() throws {
+        let entries = Self.section("Recording", in: Self.options().menuEntries)
+        let camera = try #require(Self.submenu("Camera", in: entries))
+        let positions = Self.section("Position", in: camera.entries)
+        let expected: [CaptureToolbarMenuEntry] = CameraBubbleCorner.allCases.map { corner in
+            .item(corner.displayName, checked: false, option: .cameraPosition(corner))
+        }
+        #expect(positions == expected)
+        #expect(positions.count == 4)
     }
 
     @Test func deviceSubmenusAreUnavailableWithoutDevices() throws {
@@ -656,8 +681,13 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
         #expect(microphone.isEnabled)
         #expect(microphone.submenu?.items.first?.title == "Default")
         let camera = try #require(menu.items.first { $0.title == "Camera" })
-        let sizes = camera.submenu?.items.suffix(3).map(\.title)
+        let cameraItems = camera.submenu?.items ?? []
+        let sizeHeader = try #require(cameraItems.firstIndex { $0.isSectionHeader && $0.title == "Size" })
+        let sizes = cameraItems[(sizeHeader + 1)...].prefix(3).map(\.title)
         #expect(sizes == ["Small", "Medium", "Large"])
+        let positions = cameraItems.suffix(4).map(\.title)
+        #expect(positions == ["Bottom Left", "Bottom Right", "Top Left", "Top Right"])
+        #expect(cameraItems.suffix(4).allSatisfy { $0.state == .off })
     }
 
     @Test func unavailableDeviceListsAreDisabled() throws {

@@ -24,14 +24,17 @@ availability checks:
   on standard window backgrounds, or on other glass.
 - **Group glass shapes that sit next to each other** in one `GlassEffectContainer` (SwiftUI) or
   `NSGlassEffectContainerView` (AppKit), so they blend and morph correctly.
-- **Standard windows use standard chrome.** Settings, History and the Editor get a real title bar,
-  `NSToolbar` or SwiftUI `.toolbar`, and `Form { }.formStyle(.grouped)`. macOS 26 renders these in
-  Liquid Glass automatically. Don't fake title bars, traffic lights or toolbars.
+- **Standard windows use standard chrome.** Every standard window, such as Settings or the Editor,
+  gets a real title bar and an `NSToolbar` or SwiftUI `.toolbar`. Forms use
+  `Form { }.formStyle(.grouped)`. macOS 26 renders these in Liquid Glass automatically. Don't fake
+  window chrome, such as title bars and toolbars.
 - **Button styles follow the surface:**
   - Floating controls use `.glassProminent` for the single primary action in a group (such as
     **Record**) and `.glass` for the rest.
   - Buttons inside a glass panel use `.bordered` and `.borderedProminent`, because glass never goes
-    on glass. The scrolling capture panel's Cancel and **Done** are an example.
+    on glass. The scrolling capture panel's Cancel and **Done** are an example. A row of choices on
+    a glass capsule, such as the capture toolbar's modes, uses plain buttons instead, and the
+    selected choice sits on a highlight.
 - **Tint sparingly and with meaning.** Recording is `.red`. Don't tint everything with the accent
   colour.
 - **Corner radii are concentric with their container:** inner radius = outer radius − padding.
@@ -41,19 +44,21 @@ availability checks:
 Record Screen opens the capture toolbar over the live screen. It follows the rules above:
 
 - Close is a glass circle button (`.glass`, `.buttonBorderShape(.circle)`). The Microphone and
-  Camera toggles use the same style. The toolbar disables a toggle while no such device is
-  connected, and its tooltip then reads "No microphone" or "No camera".
+  Camera toggles use the same style. While no such device is connected, you can only turn a
+  toggle off, and its tooltip reads "No microphone" or "No camera".
 - The five modes share one glass capsule, with a divider between the screenshot modes and the
   record modes. The mode buttons on it are plain, because glass never goes on glass. The selected
   mode sits on a highlight and takes the accent colour.
 - Options is a glass button with a `chevron.down` that opens a standard `NSMenu` above it. The
   toolbar builds the menu each time it opens, so the device lists stay current. Its sections have
-  headers, and checkmarks mark the current choices.
+  headers, and checkmarks mark the current choices. VoiceOver announces that Options opens a
+  menu, and its show-menu action opens it too.
   - The Timer section appears in every mode. The record modes add Frame Rate and Recording.
   - Frame Rate lists the rates the recorded screen can show, and always every rate up to 60 fps.
   - Recording starts with the Microphone ▸ and Camera ▸ submenus. Each lists Default first, then
     the connected devices by name. The Camera submenu ends with the bubble sizes under a Size
-    header.
+    header, followed by the four corners under a Position header. A corner moves the bubble, so it
+    carries no checkmark.
   - System Audio and the two pointer toggles (Show Pointer and Highlight Clicks) close the
     Recording section.
 - The primary button is `.glassProminent`. It reads Capture in the screenshot modes and Record,
@@ -71,39 +76,45 @@ The camera bubble is content in the video. It gets no glass and stays out of cap
 - A circle shows the live camera, aspect-filled and mirrored like a selfie view. A two-tone
   hairline edge (dark outside, light inside) keeps it readable on any background, and Increase
   Contrast strengthens both halves.
-- Until macOS has asked for camera access, an opaque neutral fill with the `video.fill` symbol
-  stands in for the feed. It needs no Reduce Transparency fallback.
+- Until a recording starts, an opaque neutral fill with the `video.fill` symbol stands in for the
+  feed, so choosing what to record never turns the camera on. The fill needs no Reduce
+  Transparency fallback.
 - When macOS denies or restricts camera access, the same fill shows `video.slash`, so a camera
   that's turned on always shows on screen. VoiceOver reads its value as "Access off". A recording
   leaves it out.
 - It starts at the bottom-left of the area, 24 pt in, and stays clear of the menu bar and the Dock.
-- Right-click or Control-click opens its menu, which lists the sizes and then Hide Camera.
+- While the capture toolbar is up, the bubble moves clear of it, so the toolbar keeps its clicks.
+  A recording keeps the bubble where the user last saw it.
+- While you choose what to record, right-click or Control-click opens its menu, which lists the
+  sizes and then Hide Camera. The video would include a menu, so during a recording the bubble
+  opens none. Hide Camera then sits in the recording control bar and in the VoiceOver actions.
 - VoiceOver opens the same menu with the show-menu action. Four "Move to" corner actions replace
-  dragging.
+  dragging, and the toolbar's Position items move the bubble from the keyboard. VoiceOver also
+  gets an action for each size, and these actions work during a recording too.
 
 ### The welcome window
 
 The welcome window is a deliberate exception. Its content is a single `NSGlassEffectView`, so the
 desktop shows through. It is still a standard titled window: it has a real close button, and both
-⌘W and Esc close it. Its buttons are standard bordered ones, never glass. Its motion only reports a
-change, such as a step sliding in or an SF Symbol swapping when permission is granted. Nothing
-loops or animates just for decoration.
+⌘W and Esc close it. Its buttons use the standard bordered style. Its motion only reports a change,
+such as a step sliding in or an SF Symbol swapping once the user grants permission. Nothing loops
+or animates just for decoration.
 
 ## HIG checklist for every UI change
 
 - **Icons.** Use SF Symbols with hierarchical or monochrome rendering. Give every icon-only button
   an `.accessibilityLabel` and a `.help("…")` tooltip. No custom bitmap icons.
 - **Type and colour.**
-  - Use the system font with semantic text styles (`.body`, `.headline`, `.caption`).
+  - Use the system font with semantic text styles (`.title`, `.headline`, `.body`, `.caption`).
   - Use `monospacedDigit()` for numbers that change, such as timers and sizes.
   - Use semantic colours: `.primary`, `.secondary`, `Color(nsColor: .labelColor)` and the accent
     colour.
-  - Everything must work in Light, Dark and Increase Contrast.
+  - Everything must work in Light and Dark, with and without Increase Contrast.
 - **Accessibility.**
   - Every control must be reachable and usable from the keyboard.
-  - Give VoiceOver meaningful labels, values and traits.
+  - Give VoiceOver meaningful labels, values, hints and traits.
   - Announce transient results with `announceForAccessibility`.
-  - Honour Reduce Motion (`Motion.reduced`, `Motion.duration`, or SwiftUI's
+  - Honour Reduce Motion (`Motion.reduced` and `Motion.duration`, or SwiftUI's
     `accessibilityReduceMotion`).
   - Honour Reduce Transparency. Glass adapts on its own. Custom translucent fills must fall back to
     opaque (`accessibilityReduceTransparency`, or
@@ -119,8 +130,8 @@ loops or animates just for decoration.
   - Show shortcuts as key equivalents.
   - Put destructive items last in their group.
 - **Text.**
-  - Buttons, menu items, window titles and tab names use Title Case. Checkbox labels, toggle
-    labels, descriptions and help text use sentence case.
+  - Buttons, menu items, window titles and tab names use Title Case.
+  - Checkbox labels, toggle labels, descriptions and help text use sentence case.
   - Speak plainly and avoid jargon.
   - Name the action on a button, such as "Save" or "Don't Save". Avoid generic answers like "OK"
     or "Yes".
@@ -140,9 +151,9 @@ loops or animates just for decoration.
   - UI strings use no em dashes.
 - **Alerts.**
   - Use alerts only for consequential decisions, such as unsaved changes or clearing history.
-  - Use `NSAlert` with a specific title, informative text and verb buttons. A destructive button
-    sets `hasDestructiveAction`.
-  - Never alert for success. Use a `Toast` instead.
+    Never alert for success. Use a `Toast` instead.
+  - Use `NSAlert` with a specific title and informative text. Each button names its action with a
+    verb, and a destructive button sets `hasDestructiveAction`.
 - **Windows.** Set sensible minimum sizes and remember size and position where it makes sense. ⌘W
   closes the window. Don't open windows unprompted, except onboarding on first launch.
 - **Settings.** Use the conventional macOS Settings window:
@@ -155,7 +166,6 @@ loops or animates just for decoration.
 - **Feedback.** Use subtle sounds (respecting the "Play sounds" setting) and toasts. No modal
   success dialogs. Never flash the screen when Reduce Motion is on.
 - **Permissions.**
-  - Ask only when the permission is needed, and explain why first.
-  - Give a button that opens the right System Settings pane.
-  - The app must keep working without the permission: menus, Settings and History all stay
-    available.
+  - Ask only when a feature needs the permission, and explain why first. Give a button that opens
+    the right System Settings pane.
+  - The app must keep working without the permission, with its menus and windows still available.

@@ -7,6 +7,7 @@ import SwiftUI
 struct PrivacySettingsView: View {
     @ObservedObject var history: HistoryStore
     @ObservedObject var screenAccess: ScreenRecordingAccessModel
+    @ObservedObject var mediaAccess: MediaAccessModel
 
     @AppStorage(Prefs.Key.historyEnabled) private var historyEnabled = true
     @AppStorage(Prefs.Key.historyRetentionDays) private var retentionDays = 30
@@ -23,14 +24,17 @@ struct PrivacySettingsView: View {
             historySection
         }
         .formStyle(.grouped)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            mediaAccess.refresh()
+        }
     }
 
     // MARK: Status
 
-    /// The one plain statement, backed by what this copy's code signature actually says.
+    /// One plain statement matching the network status this copy's code signature grants.
     private var statusSection: some View {
         Section {
-            Text("GustyShot has no network access. Nothing leaves this Mac.")
+            Text(network.statement)
             LabeledContent("App Sandbox") {
                 StatusLabel(text: sandboxed ? "On" : "Off (development build)", tone: sandboxed ? .good : .attention)
             }
@@ -61,20 +65,36 @@ struct PrivacySettingsView: View {
                 Text("Screen & System Audio Recording")
             }
 
+            // The button shows only once access is off: before macOS has asked, GustyShot isn't
+            // listed in that pane yet.
             LabeledContent {
-                StatusLabel(
-                    text: recordMicrophone ? MicrophoneAccess.current.description : "Not used",
-                    tone: recordMicrophone && MicrophoneAccess.current == .denied ? .attention : .neutral
-                )
+                let denied = recordMicrophone && mediaAccess.microphone == .denied
+                VStack(alignment: .trailing, spacing: 6) {
+                    StatusLabel(
+                        text: recordMicrophone ? mediaAccess.microphone.description : "Not used",
+                        tone: denied ? .attention : .neutral
+                    )
+                    if denied {
+                        Button("Open System Settings…") { SystemSettingsLink.open(SystemSettingsLink.microphone) }
+                            .controlSize(.small)
+                    }
+                }
             } label: {
                 Text("Microphone")
             }
 
             LabeledContent {
-                StatusLabel(
-                    text: recordCamera ? CameraPermission.current.description : "Not used",
-                    tone: recordCamera && CameraPermission.current == .denied ? .attention : .neutral
-                )
+                let denied = recordCamera && mediaAccess.camera == .denied
+                VStack(alignment: .trailing, spacing: 6) {
+                    StatusLabel(
+                        text: recordCamera ? mediaAccess.camera.description : "Not used",
+                        tone: denied ? .attention : .neutral
+                    )
+                    if denied {
+                        Button("Open System Settings…") { SystemSettingsLink.open(SystemSettingsLink.camera) }
+                            .controlSize(.small)
+                    }
+                }
             } label: {
                 Text("Camera")
             }

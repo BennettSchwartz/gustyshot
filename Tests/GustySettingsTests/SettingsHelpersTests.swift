@@ -137,6 +137,16 @@ import GustyCore
         #expect(NetworkStatus.evaluate(sandboxed: true, networkClient: true, networkServer: false) == .allowed)
         #expect(NetworkStatus.evaluate(sandboxed: false, networkClient: false, networkServer: false) == .notSandboxed)
     }
+
+    @Test func networkStatementMatchesTheStatus() {
+        #expect(NetworkStatus.blockedBySandbox.statement == "macOS blocks all network access for GustyShot.")
+        #expect(NetworkStatus.notSandboxed.statement.contains("outside the App Sandbox"))
+        #expect(NetworkStatus.notSandboxed.statement.contains("doesn’t block"))
+        #expect(NetworkStatus.allowed.statement.contains("allows network access"))
+        let all: [NetworkStatus] = [.blockedBySandbox, .notSandboxed, .allowed]
+        #expect(Set(all.map(\.statement)).count == all.count)
+        #expect(all.allSatisfy { !$0.statement.contains("\u{2014}") })
+    }
 }
 
 @Suite struct SettingsLayoutTests {

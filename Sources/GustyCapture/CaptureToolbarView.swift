@@ -84,7 +84,7 @@ struct CaptureToolbarView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    /// A device toggle. Without any such device it's unavailable, and its tooltip says why.
+    /// A device toggle. Without any such device it can only be turned off, and its tooltip says why.
     private func toggleButton(_ title: String, isOn: Bool, isAvailable: Bool, unavailableHelp: String,
                               on: String, off: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -93,7 +93,7 @@ struct CaptureToolbarView: View {
         }
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
-        .disabled(!isAvailable)
+        .disabled(!isAvailable && !isOn)
         .help(isAvailable ? title : unavailableHelp)
         .accessibilityLabel(title)
         .accessibilityValue(isOn ? "On" : "Off")
@@ -120,6 +120,8 @@ struct CaptureToolbarView: View {
             model.optionsButtonFrame = frame
         }
         .accessibilityLabel("Options")
+        .accessibilityHint("Opens a menu of capture settings.")
+        .accessibilityAction(.showMenu) { model.onShowOptions() }
     }
 
     private var primaryButton: some View {

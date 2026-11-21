@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import GustyCore
 
 /// Pure geometry for the camera bubble: where it appears, how it's kept inside the area being
 /// recorded, and how it resizes. All rects and points are AppKit global coordinates (points,
@@ -11,22 +12,12 @@ enum CameraGeometry {
     /// Distance between the bubble and the edges of its bounds in its default spot (and the corners).
     static let inset: CGFloat = 24
 
-    enum Corner: CaseIterable {
-        case bottomLeft
-        case bottomRight
-        case topLeft
-        case topRight
+    /// The corners the capture toolbar's Position items and VoiceOver's "Move to" actions offer.
+    typealias Corner = CameraBubbleCorner
 
-        /// VoiceOver action name.
-        var actionName: String {
-            switch self {
-            case .bottomLeft: "Move to Bottom Left"
-            case .bottomRight: "Move to Bottom Right"
-            case .topLeft: "Move to Top Left"
-            case .topRight: "Move to Top Right"
-            }
-        }
-    }
+    /// Space kept between the bubble and something it has to stay clear of, such as the capture
+    /// toolbar.
+    static let obstacleGap: CGFloat = 12
 
     static func frame(origin: CGPoint, diameter: CGFloat) -> CGRect {
         CGRect(x: origin.x, y: origin.y, width: diameter, height: diameter)
@@ -120,6 +111,47 @@ enum CameraGeometry {
         return clampedOrigin(CGPoint(x: start.x + dx, y: start.y + dy), diameter: diameter, in: area)
     }
 
+    /// `origin` moved as little as possible so a bubble of `diameter` stays `gap` clear of
+    /// `obstacle` (such as the capture toolbar's glass), kept inside `bounds`: the nearest of the
+    /// spots just above, below, left and right of the obstacle that fit. `origin` comes back
+    /// unchanged when the bubble is already clear, or when no clear spot fits in `bounds`.
+    static func avoiding(
+        _ obstacle: CGRect?,
+        origin: CGPoint,
+        diameter: CGFloat,
+        in bounds: CGRect,
+        gap: CGFloat = obstacleGap
+    ) -> CGPoint {
+        guard let obstacle, !obstacle.isNull, !obstacle.isEmpty else { return origin }
+        let padded = obstacle.insetBy(dx: -gap, dy: -gap)
+        func isClear(_ candidate: CGPoint) -> Bool {
+            !overlaps(frame(origin: candidate, diameter: diameter), padded)
+        }
+        guard !isClear(origin) else { return origin }
+
+        let sides = [
+            CGPoint(x: origin.x, y: padded.maxY),
+            CGPoint(x: origin.x, y: padded.minY - diameter),
+            CGPoint(x: padded.minX - diameter, y: origin.y),
+            CGPoint(x: padded.maxX, y: origin.y),
+        ]
+        let clear = sides
+            .map { clampedOrigin($0, diameter: diameter, in: bounds) }
+            .filter(isClear)
+        // A side without room is a side no spot in `bounds` clears, so when every side fails, no
+        // clear spot exists (such as in a small area) and the bubble stays put.
+        return clear.min(by: { distance(origin, $0) < distance(origin, $1) }) ?? origin
+    }
+
+    /// True when `a` and `b` share some area (touching edges don't count).
+    static func overlaps(_ a: CGRect, _ b: CGRect) -> Bool {
+        a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY
+    }
+
+    private static func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        hypot(a.x - b.x, a.y - b.y)
+    }
+
     /// True when `point` (in the bubble's own coordinates, origin at a corner of its square) is
     /// on the round video rather than in a transparent corner.
     static func circleContains(_ point: CGPoint, diameter: CGFloat) -> Bool {
@@ -134,6 +166,11 @@ enum CameraGeometry {
         guard upper >= lower else { return lower + (length - size) / 2 }
         return min(max(value, lower), upper)
     }
+}
+
+extension CameraBubbleCorner {
+    /// VoiceOver action name.
+    var actionName: String { "Move to \(displayName)" }
 }
 
 /// The bubble's last position, kept across recordings (private preference "record.cameraOrigin").
@@ -166,7 +203,8 @@ enum CameraPlacementStore {
 enum CameraPresentation: Equatable {
     /// No bubble.
     case hidden
-    /// A placeholder the user can already place, before macOS has been asked for camera access.
+    /// A placeholder the user can already place. It stands in for the camera until a recording
+    /// starts, so choosing what to record never turns the camera on.
     case placeholder
     /// A crossed-out camera: access is denied or restricted, so a camera that's turned on still
     /// shows on screen. Never part of a recording.
@@ -176,7 +214,8 @@ enum CameraPresentation: Equatable {
 
     /// The bubble for the camera setting, the camera permission and whether any camera exists
     /// (only looked up when it matters). Access is never requested here: that waits until a
-    /// recording starts. A `recording` leaves a camera without access out of the video.
+    /// recording starts. The camera runs only while `recording`: before that a placeholder stands
+    /// in, even with access granted. A recording leaves a camera without access out of the video.
     static func resolve(
         enabled: Bool,
         access: CameraAccess.Status,
@@ -187,7 +226,7 @@ enum CameraPresentation: Equatable {
         switch access {
         case .denied: return recording ? .hidden : .noAccess
         case .notDetermined: return hasCamera() ? .placeholder : .hidden
-        case .authorized: return hasCamera() ? .live : .hidden
+        case .authorized: return hasCamera() ? (recording ? .live : .placeholder) : .hidden
         }
     }
 

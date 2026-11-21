@@ -28,6 +28,24 @@ struct CameraGeometryTests {
         }
     }
 
+    @Test func cornersAreTheToolbarPositionsWithVoiceOverNames() {
+        let corners: [CameraGeometry.Corner] = CameraBubbleCorner.allCases
+        #expect(corners == [.bottomLeft, .bottomRight, .topLeft, .topRight])
+        #expect(corners.map(\.actionName) == [
+            "Move to Bottom Left", "Move to Bottom Right", "Move to Top Left", "Move to Top Right",
+        ])
+        #expect(CameraGeometry.cornerOrigin(.bottomLeft, diameter: 180, in: area)
+            == CameraGeometry.defaultOrigin(diameter: 180, in: area))
+    }
+
+    @MainActor
+    @Test func sizeActionsNameTheirSize() {
+        #expect(CameraBubbleSize.allCases.map(CameraMenu.sizeActionName) == [
+            "Resize to Small", "Resize to Medium", "Resize to Large",
+        ])
+        #expect(CameraMenu.hideTitle == "Hide Camera")
+    }
+
     @Test func smallAreasStillKeepTheBubbleInside() {
         let small = CGRect(x: 0, y: 0, width: 200, height: 190)
         let origin = CameraGeometry.defaultOrigin(diameter: 180, in: small)
@@ -193,7 +211,8 @@ struct CameraStateTests {
 
     @Test func presentationFollowsTheSettingAccessAndCamera() {
         #expect(CameraPresentation.resolve(enabled: false, access: .authorized, hasCamera: true) == .hidden)
-        #expect(CameraPresentation.resolve(enabled: true, access: .authorized, hasCamera: true) == .live)
+        // Choosing what to record never turns the camera on, even with access granted.
+        #expect(CameraPresentation.resolve(enabled: true, access: .authorized, hasCamera: true) == .placeholder)
         #expect(CameraPresentation.resolve(enabled: true, access: .notDetermined, hasCamera: true) == .placeholder)
         #expect(CameraPresentation.resolve(enabled: true, access: .authorized, hasCamera: false) == .hidden)
         #expect(CameraPresentation.resolve(enabled: true, access: .notDetermined, hasCamera: false) == .hidden)
@@ -204,7 +223,7 @@ struct CameraStateTests {
         #expect(CameraPresentation.resolve(enabled: true, access: .denied, hasCamera: true) == .noAccess)
         #expect(CameraPresentation.resolve(enabled: true, access: .denied, hasCamera: false) == .noAccess)
         #expect(CameraPresentation.resolve(enabled: true, access: .denied, hasCamera: true, recording: true) == .hidden)
-        // Recording changes nothing else.
+        // Only a recording runs the camera.
         #expect(CameraPresentation.resolve(enabled: true, access: .authorized, hasCamera: true, recording: true) == .live)
         #expect(CameraPresentation.resolve(enabled: true, access: .notDetermined, hasCamera: true, recording: true) == .placeholder)
     }
@@ -268,7 +287,7 @@ struct CameraStateTests {
 
     @Test func cameraNotes() {
         #expect(CameraAccess.note(for: .granted) == nil)
-        #expect(CameraAccess.note(for: .denied)?.contains("Camera access is off") == true)
+        #expect(CameraAccess.note(for: .denied)?.contains("System Settings") == true)
         #expect(CameraAccess.note(for: .noDevice) != nil)
         let outcomes: [CameraAccess.Outcome] = [.denied, .noDevice]
         for outcome in outcomes {
@@ -339,5 +358,67 @@ struct CameraWindowTests {
             return
         }
         _ = target.perform(action, with: item)
+    }
+}
+
+/// The camera bubble stays clear of the capture toolbar while choosing what to record.
+@Suite("Camera bubble avoiding the toolbar")
+struct CameraAvoidanceTests {
+    /// A full screen's visible frame, with the toolbar's glass centred near its bottom.
+    let bounds = CGRect(x: 0, y: 0, width: 1440, height: 876)
+    let toolbar = CGRect(x: 432, y: 94, width: 576, height: 36)
+    let diameter: CGFloat = 180
+
+    @Test func withoutAnObstacleNothingMoves() {
+        let origin = CGPoint(x: 630, y: 24)
+        #expect(CameraGeometry.avoiding(nil, origin: origin, diameter: diameter, in: bounds) == origin)
+    }
+
+    @Test func aBubbleClearOfTheToolbarStaysPut() {
+        let corner = CameraGeometry.defaultOrigin(diameter: diameter, in: bounds)
+        #expect(CameraGeometry.avoiding(toolbar, origin: corner, diameter: diameter, in: bounds) == corner)
+        // Exactly the gap away still counts as clear.
+        let justAbove = CGPoint(x: 630, y: toolbar.maxY + CameraGeometry.obstacleGap)
+        #expect(CameraGeometry.avoiding(toolbar, origin: justAbove, diameter: diameter, in: bounds) == justAbove)
+    }
+
+    @Test func aBubbleOverTheToolbarMovesAboveIt() {
+        // Bottom centre, where a presenter camera often goes: below has no room, so it goes above.
+        let moved = CameraGeometry.avoiding(toolbar, origin: CGPoint(x: 630, y: 24), diameter: diameter, in: bounds)
+        #expect(moved == CGPoint(x: 630, y: toolbar.maxY + CameraGeometry.obstacleGap))
+        let bubble = CameraGeometry.frame(origin: moved, diameter: diameter)
+        #expect(!CameraGeometry.overlaps(bubble, toolbar.insetBy(dx: -CameraGeometry.obstacleGap, dy: -CameraGeometry.obstacleGap)))
+        #expect(bounds.contains(bubble))
+    }
+
+    @Test func itTakesTheSideThatMovesItLeast() {
+        // Just over the toolbar's left end: stepping left is shorter than going above.
+        let moved = CameraGeometry.avoiding(toolbar, origin: CGPoint(x: 300, y: 24), diameter: diameter, in: bounds)
+        #expect(moved == CGPoint(x: toolbar.minX - CameraGeometry.obstacleGap - diameter, y: 24))
+        // And over its right end, stepping right.
+        let right = CameraGeometry.avoiding(toolbar, origin: CGPoint(x: 950, y: 24), diameter: diameter, in: bounds)
+        #expect(right == CGPoint(x: toolbar.maxX + CameraGeometry.obstacleGap, y: 24))
+    }
+
+    @Test func itStaysInsideTheBounds() {
+        // A small area along the bottom centre: above the toolbar is the only side with room.
+        let area = CGRect(x: 400, y: 0, width: 640, height: 400)
+        let moved = CameraGeometry.avoiding(toolbar, origin: CGPoint(x: 424, y: 24), diameter: diameter, in: area)
+        #expect(area.contains(CameraGeometry.frame(origin: moved, diameter: diameter)))
+        #expect(moved.y == toolbar.maxY + CameraGeometry.obstacleGap)
+    }
+
+    @Test func withNoClearSpotItStaysPut() {
+        // The area is hardly larger than the toolbar: there's no clear spot anywhere.
+        let area = CGRect(x: 420, y: 60, width: 600, height: 200)
+        let origin = CGPoint(x: 500, y: 70)
+        #expect(CameraGeometry.avoiding(toolbar, origin: origin, diameter: diameter, in: area) == origin)
+    }
+
+    @Test func touchingEdgesDontOverlap() {
+        let a = CGRect(x: 0, y: 0, width: 10, height: 10)
+        #expect(!CameraGeometry.overlaps(a, CGRect(x: 10, y: 0, width: 10, height: 10)))
+        #expect(!CameraGeometry.overlaps(a, CGRect(x: 0, y: 10, width: 10, height: 10)))
+        #expect(CameraGeometry.overlaps(a, CGRect(x: 9, y: 9, width: 10, height: 10)))
     }
 }

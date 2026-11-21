@@ -45,6 +45,13 @@ final class RecordingUI {
         refit()
     }
 
+    /// Shows Hide Camera while the recording's camera bubble is on screen.
+    func setCameraShown(_ shown: Bool) {
+        guard model.cameraShown != shown else { return }
+        model.cameraShown = shown
+        refit()
+    }
+
     func update(elapsed: TimeInterval) {
         model.elapsed = elapsed
         let length = RecordingLayout.elapsedText(elapsed).count
@@ -242,10 +249,13 @@ final class RecordingBarModel: ObservableObject {
     @Published var phase: Phase = .starting
     @Published var elapsed: TimeInterval = 0
     @Published var microphoneOn = false
+    /// The recording's camera bubble is on screen, so the bar offers Hide Camera.
+    @Published var cameraShown = false
     @Published private(set) var confirmingDiscard = false
 
     var onStop: () -> Void = {}
     var onDiscard: () -> Void = {}
+    var onHideCamera: () -> Void = {}
     var onDrag: (DragPhase) -> Void = { _ in }
     var onLayoutChange: () -> Void = {}
 
@@ -298,6 +308,9 @@ struct RecordingBarView: View {
             HStack(spacing: 10) {
                 discardButton
                 statusPill
+                if model.cameraShown {
+                    hideCameraButton
+                }
                 stopButton
             }
         }
@@ -325,7 +338,7 @@ struct RecordingBarView: View {
         .accessibilityHint(model.confirmingDiscard
             ? "Deletes this recording without saving it."
             : "Press twice to delete this recording without saving it.")
-        .help(model.confirmingDiscard ? "Click again to delete this recording" : "Discard this recording")
+        .help("Discard")
     }
 
     private var statusPill: some View {
@@ -354,9 +367,20 @@ struct RecordingBarView: View {
         .accessibilityLabel(isLive ? "Recording" : "Preparing to record")
         .accessibilityValue(statusDescription)
         .accessibilityAddTraits(.updatesFrequently)
-        .help(model.microphoneOn
-            ? "Recording with the microphone on. Drag to move these controls."
-            : "Drag to move these controls")
+    }
+
+    /// Hide Camera during a recording, when the bubble shows no menu (a menu would be a window the
+    /// video includes). A plain button, since a SwiftUI menu or picker would open one too.
+    private var hideCameraButton: some View {
+        Button {
+            model.onHideCamera()
+        } label: {
+            Label("Hide Camera", systemImage: "video.slash")
+                .labelStyle(.iconOnly)
+        }
+        .buttonStyle(.glass)
+        .help("Hide Camera")
+        .accessibilityLabel("Hide Camera")
     }
 
     private var stopButton: some View {
@@ -370,7 +394,6 @@ struct RecordingBarView: View {
         .tint(.red)
         .accessibilityLabel("Stop Recording")
         .accessibilityHint("Stops recording and saves the video.")
-        .help("Stop recording and save the video")
     }
 
     private var statusDescription: String {

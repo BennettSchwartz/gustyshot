@@ -213,7 +213,7 @@ struct CaptureSettingsView: View {
     private var screenshotsSection: some View {
         Section {
             Toggle("Include window shadow", isOn: $includeWindowShadow)
-            Toggle("Show cursor", isOn: $showCursor)
+            Toggle("Show pointer", isOn: $showCursor)
             Toggle("Hide desktop icons", isOn: $hideDesktopIcons)
             Toggle("Show magnifier while selecting", isOn: $showMagnifier)
             Toggle("Save Retina captures at 1x", isOn: $downscaleRetina)

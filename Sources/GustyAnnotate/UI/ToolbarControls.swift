@@ -61,7 +61,8 @@ enum EditorCommands {
 }
 
 /// Toolbar button that starts a file drag of the finished image, for dropping into Mail,
-/// Messages, the Finder… A plain click does nothing.
+/// Messages, the Finder… A plain mouse click does nothing. A keyboard or VoiceOver press runs the
+/// action the controller sets (Share).
 @MainActor
 final class DragOutButton: NSButton, NSDraggingSource {
     var fileProvider: (() -> URL?)?
@@ -76,7 +77,7 @@ final class DragOutButton: NSButton, NSDraggingSource {
         image = NSImage(systemSymbolName: "rectangle.and.hand.point.up.left", accessibilityDescription: "Drag Image")
         toolTip = "Drag Image"
         setAccessibilityLabel("Drag Image")
-        setAccessibilityHelp("Drag into another app to drop the image as a PNG file. Share and Copy also work.")
+        setAccessibilityHelp("Drag into another app to drop the image as a PNG file, or press to share it.")
     }
 
     @available(*, unavailable)

@@ -31,6 +31,23 @@ public enum CameraBubbleSize: String, CaseIterable, Codable, Sendable, Identifia
     }
 }
 
+/// A corner of the recorded area for the camera bubble (Options › Camera › Position).
+public enum CameraBubbleCorner: String, CaseIterable, Sendable {
+    case bottomLeft
+    case bottomRight
+    case topLeft
+    case topRight
+
+    public var displayName: String {
+        switch self {
+        case .bottomLeft: "Bottom Left"
+        case .bottomRight: "Bottom Right"
+        case .topLeft: "Top Left"
+        case .topRight: "Top Right"
+        }
+    }
+}
+
 public extension Notification.Name {
     /// Posted (on the main thread) after any global shortcut binding changes.
     static let gustyHotkeysDidChange = Notification.Name("GustyHotkeysDidChange")

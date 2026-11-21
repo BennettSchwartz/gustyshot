@@ -55,8 +55,13 @@ public final class ScreenRecorder: ObservableObject {
     /// Starts recording `rect` (AppKit global coordinates) on `screen`. Returns once frames are
     /// being captured. Throws `GustyError.permissionDenied` without Screen Recording permission,
     /// `GustyError.cancelled` if the recording was discarded while starting.
+    ///
+    /// When it throws, it has already hidden the camera bubble the capture toolbar left up for it,
+    /// and it leaves alone any bubble a toolbar has shown since.
     public func start(rect: CGRect, screen: NSScreen) async throws {
         guard session == nil else {
+            // Ignored while the running recording owns the bubble.
+            CameraOverlay.shared.hidePreview()
             throw GustyError.failed("A screen recording is already in progress.")
         }
         guard CGPreflightScreenCaptureAccess() else {
@@ -72,6 +77,10 @@ public final class ScreenRecorder: ObservableObject {
         self.session = session
         session.ui.model.onStop = { [weak self] in self?.stop() }
         session.ui.model.onDiscard = { [weak self] in self?.cancel() }
+        session.ui.model.onHideCamera = { [weak self, weak session] in
+            CameraOverlay.shared.hideCamera()
+            if let session { self?.refreshCameraButton(for: session) }
+        }
         // The UI goes up first so its windows exist when the capture filter is built.
         session.ui.show()
         // So does the camera bubble (kept from choosing the area, if it was up), which is a
@@ -107,6 +116,7 @@ public final class ScreenRecorder: ObservableObject {
         isRecording = true
         elapsed = 0
         session.ui.markRecording(microphone: session.usesMicrophone)
+        refreshCameraButton(for: session)
         startTicker()
         startObserving()
         activity = ProcessInfo.processInfo.beginActivity(
@@ -225,6 +235,11 @@ public final class ScreenRecorder: ObservableObject {
         elapsed = 0
     }
 
+    /// Shows Hide Camera in the control bar while `session`'s camera bubble is on screen.
+    private func refreshCameraButton(for session: RecordingSession) {
+        session.ui.setCameraShown(session.cameraToken != nil && CameraOverlay.shared.isShown)
+    }
+
     /// Hides the camera bubble `session` owns, if any. Only once: the bubble's token keeps a
     /// later recording's or toolbar's bubble safe.
     private func endCamera(for session: RecordingSession) {
@@ -313,6 +328,8 @@ public final class ScreenRecorder: ObservableObject {
         // GustyShot windows that appear mid-recording (a capture overlay, a thumbnail, a toast)
         // must leave the video as soon as possible, so this runs far more often than the timer.
         session.refreshExclusionsIfNeeded()
+        // The bubble can go mid-recording (Hide Camera, a disconnected camera).
+        refreshCameraButton(for: session)
         let now = Date().timeIntervalSince(started)
         guard now - elapsed >= Self.elapsedInterval else { return }
         elapsed = now

@@ -32,7 +32,7 @@ enum CaptureToolbarMode: String, CaseIterable, Sendable {
         switch self {
         case .captureArea: "Capture Area"
         case .captureWindow: "Capture Window"
-        case .captureScreen: "Capture Screen"
+        case .captureScreen: "Capture Full Screen"
         case .recordArea: "Record Area"
         case .recordScreen: "Record Screen"
         }
@@ -221,6 +221,11 @@ enum CaptureToolbarLayout {
         return CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
     }
 
+    /// The toolbar's glass inside a frame from `toolbarFrame(size:screenFrame:visibleFrame:)`.
+    static func glassFrame(toolbarFrame: CGRect) -> CGRect {
+        toolbarFrame.insetBy(dx: outerPadding, dy: outerPadding)
+    }
+
     /// Origin for the badge naming a highlighted window: centred on the part of it inside `bounds`,
     /// kept inside `bounds`. All view-local.
     static func windowBadgeOrigin(size: CGSize, window: CGRect, in bounds: CGRect) -> CGPoint {
@@ -309,9 +314,9 @@ final class CaptureToolbarModel: ObservableObject {
     }
     /// Changed through `onCameraChange`, which also shows or hides the camera preview.
     @Published var camera: Bool
-    /// A microphone is connected. Without one the microphone toggle is unavailable.
+    /// A microphone is connected. Without one the microphone toggle can only be turned off.
     @Published var hasMicrophone = true
-    /// A camera is connected. Without one the camera toggle is unavailable.
+    /// A camera is connected. Without one the camera toggle can only be turned off.
     @Published var hasCamera = true
 
     /// The Options button's frame, measured from the toolbar view's top-left corner.

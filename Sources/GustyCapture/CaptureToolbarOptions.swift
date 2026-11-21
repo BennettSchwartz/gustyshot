@@ -91,6 +91,8 @@ enum CaptureToolbarOption: Equatable {
     /// A camera (nil: Default). Also turns the camera on.
     case camera(String?)
     case cameraSize(CameraBubbleSize)
+    /// Moves the camera bubble to a corner (an action, so never checked). Also turns the camera on.
+    case cameraPosition(CameraBubbleCorner)
     case systemAudio(Bool)
     case showPointer(Bool)
     case highlightClicks(Bool)
@@ -174,7 +176,7 @@ struct CaptureToolbarOptions: Equatable {
         }
     }
 
-    /// The cameras, then the bubble sizes.
+    /// The cameras, then the bubble sizes, then the corners the bubble can move to.
     private var cameraEntries: [CaptureToolbarMenuEntry] {
         let checked = CaptureDevices.checked(stored: cameraDevice, connected: cameras)
         var entries: [CaptureToolbarMenuEntry] = CaptureDevices.menuChoices(connected: cameras).map { device in
@@ -184,6 +186,11 @@ struct CaptureToolbarOptions: Equatable {
         entries.append(.header("Size"))
         for size in CameraBubbleSize.allCases {
             entries.append(.item(size.displayName, checked: size == cameraSize, option: .cameraSize(size)))
+        }
+        entries.append(.separator)
+        entries.append(.header("Position"))
+        for corner in CameraBubbleCorner.allCases {
+            entries.append(.item(corner.displayName, checked: false, option: .cameraPosition(corner)))
         }
         return entries
     }

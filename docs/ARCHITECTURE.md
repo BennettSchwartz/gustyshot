@@ -21,20 +21,20 @@ GustyShot (executable)  menu bar item, capture flows; the only target that impor
 
 - **Dependencies.** Feature modules depend only on `GustyCore`. When one feature needs another, it
   calls a closure on `AppRouter.shared`. `AppDelegate.wireRouter()` in the app target assigns every
-  closure at launch. The defaults do nothing (GIF export throws), so each module can be exercised
+  closure at launch. The defaults do nothing (GIF export throws), so tests can exercise each module
   alone.
 - **Coordinates.** Public APIs exchange screen rectangles in AppKit global coordinates (origin at
-  the bottom-left of the primary display). `ScreenGeometry` converts them to Quartz, display-local
-  and pixel coordinates.
-- **Pixels and points.** `Capture.image` is in pixels, `Capture.scale` is pixels per point, and
+  the bottom-left of the primary display). `ScreenGeometry` converts them to and from Quartz
+  coordinates, and to a screen's local points or pixels.
+- **Pixels and points.** `Capture.image` is in pixels and `Capture.scale` is pixels per point.
   `Capture.pointSize` is the on-screen size.
 - **Concurrency.** UI types are `@MainActor`. Encoding, resampling, stitching, OCR and GIF export
   run off the main actor.
 - **Capture exclusion.** Transient windows (HUDs, thumbnails, toasts, recording controls) are
   `FloatingPanel`s or call `CaptureExclusion.exclude(_:)`, so they never appear in captures or
   recordings. Pins and the camera bubble (`CameraOverlay`) stay capturable on purpose. The bubble
-  is the one floating window that belongs in the video, so `RecordingSession.makeFilter` never
-  excludes it.
+  belongs in the video, so `RecordingSession.makeFilter` never excludes it. A menu from the bubble
+  would end up in the video too, so the bubble opens none during a recording.
 - **Private preference keys.** A module prefixes its own keys with its name. The current ones:
 
   | Key | Module | Holds |
@@ -42,7 +42,7 @@ GustyShot (executable)  menu bar item, capture flows; the only target that impor
   | `capture.toolbarTimer` | GustyCapture | The capture toolbar's timer (0, 3, 5 or 10 seconds) |
   | `capture.toolbarArea` | GustyCapture | The last area the toolbar used |
   | `capture.toolbarRecordMode` | GustyCapture | The record mode the toolbar opens in |
-  | `record.cameraOrigin` | GustyRecord | Where the user last dragged the camera bubble |
+  | `record.cameraOrigin` | GustyRecord | Where the user last put the camera bubble |
   | `annotate.tool` | GustyAnnotate | The editor's last tool |
   | `annotate.style.<tool>` | GustyAnnotate | Each tool's last style |
   | `annotate.redactionKind` | GustyAnnotate | The redaction tool's last mode (pixelate or blur) |
@@ -50,20 +50,20 @@ GustyShot (executable)  menu bar item, capture flows; the only target that impor
   | `settings.lastTab` | GustySettings | The Settings tab shown last (a tab that no longer exists opens General) |
   | `settings.onboardingStep` | GustySettings | How far the welcome screen got |
   | `settings.screenRecordingRequested` | GustySettings | Whether macOS has shown its Screen Recording prompt |
-- **No resources.** Every image is an SF Symbol or drawn in code. The app icon is built separately
-  by `scripts/build-app.sh`.
+- **No resources.** Every image is an SF Symbol or something the code draws. `scripts/build-app.sh`
+  builds the app icon separately.
 
 ## GustyCore
 
 | Area | Types |
 |---|---|
 | Models | `Capture`, `CaptureKind`, `RecordingResult`, `GustyError` |
-| Preferences | `Prefs` (typed accessors; `Prefs.Key` for `@AppStorage`), `QuickAccessSide`, `CameraBubbleSize`, `KeyCombo`, `HotkeyAction` (titles, symbols, `defaultCombo`) |
+| Preferences | `Prefs` (typed accessors; `Prefs.Key` for `@AppStorage`), `QuickAccessSide`, `CameraBubbleSize`, `CameraBubbleCorner`, `KeyCombo`, `HotkeyAction` (each action's title and symbol, plus its `defaultCombo`) |
 | Files & images | `ImageFormat`, `ImageEncoder`, `ImageOps`, `FileNamer` (name templates), `SaveLocation` (default folder, security-scoped custom folder) |
 | Export | `CaptureExporter` (save, overwrite, temporary files, clipboard, recordings), `ClipboardImage` (encode off the main actor, write on it) |
 | History | `HistoryStore` (`@MainActor`, `ObservableObject`), `HistoryItem` |
 | Screens | `ScreenGeometry`, `NSScreen.displayID`, `NSScreen.underMouse`, `CaptureExclusion` |
-| Navigation | `AppRouter` (including `showCameraPreview(_:)` for the camera bubble), `Notification.Name.gustyEditorDidClose` + `EditorCloseInfo`, `.gustyHotkeysDidChange` |
+| Navigation | `AppRouter` (including `showCameraPreview(_:_:)` and `moveCameraBubble(_:)` for the camera bubble), `Notification.Name.gustyEditorDidClose`, `EditorCloseInfo`, `.gustyHotkeysDidChange` |
 | Floating UI | `FloatingPanel` (non-activating, all Spaces, excluded from capture), `Toast` |
 | Support | `Sounds`, `Motion` (Reduce Motion), `announceForAccessibility(_:)`, `Log`, `AppInfo` |
 
@@ -102,12 +102,15 @@ public enum CaptureToolbarOutcome {
     public static func run(seconds: Int, on screen: NSScreen) async -> Bool   // false if cancelled
 }
 ```
-The capture toolbar holds every recording option. Its Options menu writes `Prefs` directly, and
-the recorder reads them when a recording starts. The menu lists microphones and cameras with
-`AVCaptureDevice.DiscoverySession`, which needs no permission, and the toolbar never opens a
-device. It offers the frame rates that the recorded screen's `NSScreen.maximumFramesPerSecond`
-allows, and always every rate up to 60 fps. The Microphone and Camera toggles stay unavailable
-while no such device is connected.
+The capture toolbar holds every recording-only option. `RecordingSession` also reads
+`Prefs.hideDesktopIcons`, which Settings › Capture sets for screenshots and recordings alike. The
+toolbar's Options menu writes `Prefs` directly, and the recorder reads them when a recording
+starts. The menu lists microphones and cameras with `AVCaptureDevice.DiscoverySession`, which needs
+no permission and opens no device. It offers the frame rates that the recorded screen's
+`NSScreen.maximumFramesPerSecond` allows, and always every rate up to 60 fps. While no microphone
+or camera is connected, the user can only turn its toggle off. The toolbar never opens a device:
+the camera bubble shows a placeholder while you choose, and the camera starts only once a
+recording takes the bubble over (step 7 of the capture flow).
 
 ### GustyAnnotate
 ```swift
@@ -168,7 +171,8 @@ uses that to bring a thumbnail back.
 @MainActor public final class CameraOverlay {
     public static let shared: CameraOverlay
     public var isShown: Bool
-    public func show(keepingInside area: CGRect?)   // nil: the visible frame under the pointer
+    public func show(keepingInside area: CGRect?, avoiding obstacle: CGRect? = nil)  // nil area: the visible frame under the pointer
+    public func move(to corner: CameraBubbleCorner)  // ignored while a recording owns the bubble
     public func hide()                              // hides now and turns the camera off
     public func hidePreview()                       // hides now unless a recording owns the bubble
 }
@@ -177,10 +181,12 @@ public enum GIFExporter {
     public static func export(videoURL: URL, fps: Int = 15, maxPixelWidth: Int = 960) async throws -> URL
 }
 ```
-`AppDelegate` wires `AppRouter.showCameraPreview` to the camera bubble. An area shows the bubble
-inside it when `Prefs.recordCamera` is on. Nil calls `hidePreview()`, unless
-`ScreenRecorder.shared.isBusy`. While a recording owns the bubble, `CameraOverlay` ignores router
-calls. The bubble's window sits one level above `.screenSaver` and never becomes key, so the
+`AppDelegate` wires `AppRouter.showCameraPreview` and `AppRouter.moveCameraBubble` to the camera
+bubble. An area shows the bubble inside it when `Prefs.recordCamera` is on, and the second
+argument, the capture toolbar's glass frame, keeps the bubble clear of the toolbar. The bubble
+remembers the user's own spot, and a recording keeps it where the user last saw it. Nil calls
+`hidePreview()`, unless `ScreenRecorder.shared.isBusy`. While a recording owns the bubble,
+`CameraOverlay` ignores router calls. The bubble's window sits one level above `.screenSaver` and never becomes key, so the
 capture overlays keep Esc and Return. It stays out of `CaptureExclusion`. With camera access
 denied, the bubble shows a crossed-out camera while you choose. A recording hides it before
 building the capture filter and shows a short toast.
@@ -257,26 +263,27 @@ The Settings window reopens on the tab shown last. A saved tab that no longer ex
    it applies `applyingOutputPreferences()`.
 4. Delivery: sound, then save (if enabled), then clipboard (if enabled), then
    `HistoryStore.record`, then Quick Access or the editor (per preferences). Resampling and encoding
-   run off the main actor. Overlapping deliveries publish (clipboard, history, Quick Access) in
-   capture order.
+   run off the main actor. Overlapping deliveries publish their results in capture order.
 5. Capture Text takes an area, runs `TextRecognizer`, puts the text and any barcode payloads on the
    clipboard, and shows a toast.
 6. Record Screen opens the capture toolbar (`CaptureSelection.runCaptureToolbar()`). Its five
-   modes are Capture Area, Capture Window, Capture Screen, Record Area and Record Screen. A
+   modes are Capture Area, Capture Window, Capture Full Screen, Record Area and Record Screen. A
    `.capture` outcome takes the delivery path in step 4. A `.record` outcome goes to
    `ScreenRecorder.start`. Pressing Record Screen while a recording runs stops it instead.
 7. While you choose what to record, the toolbar calls `AppRouter.showCameraPreview` with the area
-   a recording would cover. It calls it with nil when it leaves the record modes or closes without
-   recording, and the bubble hides at once, so a screenshot taken next never contains it. After a
-   `.record` outcome it leaves the bubble up for the recorder. `ScreenRecorder.start` takes the
-   bubble over before it builds the capture filter. If macOS hasn't asked for camera access yet,
-   the recorder asks then, after the overlays have gone. It hides the bubble the moment you press
-   Stop or the recording ends on its own. Each recording owns the bubble through a token, so a
-   finishing recording never hides a bubble that a newly opened toolbar has shown. If `start`
-   throws while the recorder isn't busy, the coordinator hides the preview.
+   a recording would cover and the toolbar's glass frame. The bubble shows a placeholder while you
+   choose, so the camera stays off. The toolbar calls it with nil when it leaves the record modes
+   or closes without recording, and the bubble hides at once, so a screenshot taken next never
+   contains it. After a `.record` outcome it leaves the bubble up for the recorder.
+   `ScreenRecorder.start` takes the bubble over before it builds the capture filter, and the
+   camera starts then. If macOS hasn't asked for camera access yet, the recorder asks first, after
+   the overlays have gone. It hides the bubble the moment you press Stop or the recording ends on
+   its own. Each recording owns the bubble through a token, so a finishing recording never hides a
+   bubble that a newly opened toolbar has shown. When `start` throws, it has already hidden the
+   bubble the toolbar left up for it, so the coordinator leaves the bubble alone.
 8. Stopping calls `AppRouter.deliverRecording`, which moves the file to the save folder and records
    it in history. Quick Access then shows it. Quitting waits (up to a minute) while a recording is
-   still finishing or being delivered.
+   still finishing or the app is still delivering it.
 
 ## Packaging
 

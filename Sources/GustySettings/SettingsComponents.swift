@@ -10,6 +10,7 @@ import SwiftUI
 /// Deep links into System Settings. Opening a URL with NSWorkspace needs no permission.
 enum SystemSettingsLink {
     static let screenRecording = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+    static let microphone = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
     static let keyboardShortcuts = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
 
     @MainActor
@@ -114,6 +115,22 @@ enum MicrophoneAccess: Equatable {
         case .granted: "Allowed"
         case .denied: "Not allowed"
         }
+    }
+}
+
+/// Microphone and camera permission for the Privacy pane. macOS posts no notification when they
+/// change, so the pane refreshes this when it becomes active and when GustyShot becomes active.
+/// Reading it never prompts.
+@MainActor
+final class MediaAccessModel: ObservableObject {
+    @Published private(set) var microphone = MicrophoneAccess.current
+    @Published private(set) var camera = CameraPermission.current
+
+    func refresh() {
+        let microphone = MicrophoneAccess.current
+        if microphone != self.microphone { self.microphone = microphone }
+        let camera = CameraPermission.current
+        if camera != self.camera { self.camera = camera }
     }
 }
 

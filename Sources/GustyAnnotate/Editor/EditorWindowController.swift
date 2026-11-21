@@ -211,6 +211,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
         case .dragOut:
             let item = NSToolbarItem(itemIdentifier: id)
             let button = DragOutButton()
+            // Keyboard and VoiceOver presses (performClick / AXPress) can't drag, so they open the share
+            // picker instead. A plain mouse click stays inert because DragOutButton.mouseDown never sends the action.
+            button.target = self
+            button.action = #selector(shareAction(_:))
             button.fileProvider = { [weak self] in self?.exporter.temporaryFileNow() }
             button.previewProvider = { [weak self] in self?.exporter.dragPreview }
             button.prepare = { [weak self] in self?.exporter.prepareTemporaryFile() }
@@ -218,6 +222,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSTool
             item.label = "Drag"
             item.paletteLabel = "Drag Image"
             item.toolTip = button.toolTip
+            // A menu can't drag either: the toolbar's overflow menu offers the same action.
+            let menuForm = NSMenuItem(title: "Share…", action: #selector(shareAction(_:)), keyEquivalent: "")
+            menuForm.target = self
+            item.menuFormRepresentation = menuForm
             return item
         case .share:
             // A plain button rather than the system share item: the picker needs a file, and this

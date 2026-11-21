@@ -40,7 +40,7 @@ final class ScrollCaptureModel: ObservableObject {
     var hint: Hint {
         switch status {
         case .starting, .capturing:
-            Hint(text: "Scroll down slowly.", symbol: "arrow.down", isWarning: false)
+            Hint(text: "Capturing…", symbol: "arrow.down", isWarning: false)
         case .scrolledBack:
             Hint(text: "Scroll down to continue.", symbol: "arrow.down.circle", isWarning: true)
         case .lostTrack:

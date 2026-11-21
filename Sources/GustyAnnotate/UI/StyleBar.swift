@@ -197,7 +197,6 @@ private struct CropBar: View {
                     .accessibilityLabel("Crop size \(w) by \(h) pixels")
                 Button("Reset") { model.resetCropDraft() }
                     .buttonStyle(.glass)
-                    .help("Select the whole image")
                 Button("Cancel") { model.cancelCrop() }
                     .buttonStyle(.glass)
                 Button("Apply") { model.applyCrop() }

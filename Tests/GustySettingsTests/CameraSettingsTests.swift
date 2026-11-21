@@ -20,4 +20,8 @@ import Testing
     @Test func systemSettingsLinkOpensCameraPrivacy() {
         #expect(SystemSettingsLink.camera.hasSuffix("Privacy_Camera"))
     }
+
+    @Test func systemSettingsLinkOpensMicrophonePrivacy() {
+        #expect(SystemSettingsLink.microphone.hasSuffix("Privacy_Microphone"))
+    }
 }

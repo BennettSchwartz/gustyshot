@@ -9,13 +9,16 @@ import GustyCore
 ///
 /// Unlike GustyShot's other floating UI, the bubble is deliberately *not* excluded from capture:
 /// it's there to end up in the video. It sits above the capture overlays, so it can be placed
-/// while choosing what to record (`show(keepingInside:)` via `AppRouter.showCameraPreview`), and
-/// `ScreenRecorder` takes it over while recording (`beginRecording` / `endRecording`).
+/// while choosing what to record (`show(keepingInside:avoiding:)` via
+/// `AppRouter.showCameraPreview`), and `ScreenRecorder` takes it over while recording
+/// (`beginRecording` / `endRecording`). While the capture toolbar is up, the bubble stays clear
+/// of it, so it never takes the toolbar's clicks.
 ///
-/// macOS is never asked for camera access while a capture overlay may cover the screen: until it
-/// has been asked, the bubble shows a placeholder, and the request happens when a recording starts.
-/// With access denied, a crossed-out placeholder stands in while choosing; a recording leaves it
-/// out and starts without the camera.
+/// The camera runs only while a recording owns the bubble. While choosing, a placeholder stands
+/// in for it, even with access granted. macOS is never asked for camera access while a capture
+/// overlay may cover the screen: the request happens when a recording starts. With access
+/// denied, a crossed-out placeholder stands in while choosing; a recording leaves it out and
+/// starts without the camera.
 @MainActor
 public final class CameraOverlay {
     public static let shared = CameraOverlay()
@@ -31,6 +34,12 @@ public final class CameraOverlay {
 
     /// The area the bubble is kept inside; nil while it isn't wanted.
     private var area: CGRect?
+    /// What the bubble stays clear of while choosing: the capture toolbar's glass frame.
+    private var obstacle: CGRect?
+    /// The spot the user saw when a recording took the bubble over from the capture toolbar,
+    /// which can differ from the remembered spot while the toolbar pushed the bubble aside. The
+    /// recording keeps the bubble there until the user moves it.
+    private var heldOrigin: CGPoint?
     /// The visible frame of the screen holding `area` (the bubble stays off the menu bar and Dock).
     private var visibleFrame: CGRect?
     private var panel: CameraBubblePanel?
@@ -80,18 +89,30 @@ public final class CameraOverlay {
     // MARK: Public API
 
     /// Shows the bubble kept inside `area` (AppKit global coordinates; nil: the visible frame of
-    /// the screen under the pointer) when the camera is on: the live camera, a placeholder
-    /// until macOS has been asked, or a crossed-out camera when access is off. Calling it again
-    /// with a new area moves the bubble inside it. Ignored while a recording owns the bubble.
-    public func show(keepingInside area: CGRect?) {
+    /// the screen under the pointer) when the camera is on: a placeholder until a recording
+    /// starts, or a crossed-out camera when access is off. The bubble stays clear of `obstacle`
+    /// (AppKit global), such as the capture toolbar, without forgetting the user's own spot.
+    /// Calling it again with a new area or obstacle moves the bubble. Ignored while a recording
+    /// owns the bubble.
+    public func show(keepingInside area: CGRect?, avoiding obstacle: CGRect? = nil) {
         guard !ownership.isOwned else { return }
-        present(in: area ?? NSScreen.underMouse.visibleFrame)
+        present(in: area ?? NSScreen.underMouse.visibleFrame, avoiding: obstacle)
+    }
+
+    /// Moves the bubble to `corner` of its area, as dragging there would: the keyboard's way to
+    /// place it (Options › Camera › Position). Does nothing while the bubble isn't shown or a
+    /// recording owns it.
+    public func move(to corner: CameraBubbleCorner) {
+        guard !ownership.isOwned else { return }
+        moveBubble(to: corner)
     }
 
     /// Hides the bubble and turns the camera off.
     public func hide() {
         area = nil
         visibleFrame = nil
+        obstacle = nil
+        heldOrigin = nil
         tearDown()
     }
 
@@ -109,7 +130,10 @@ public final class CameraOverlay {
     /// Returns the token for `endRecording`.
     func beginRecording(keepingInside rect: CGRect) -> Int {
         let token = ownership.begin()
-        present(in: rect)
+        // The toolbar has gone, so there's nothing left to stay clear of. The bubble keeps the
+        // spot the user saw, so the video shows it there.
+        if obstacle != nil, let panel, panel.isVisible { heldOrigin = panel.frame.origin }
+        present(in: rect, avoiding: nil)
         return token
     }
 
@@ -146,9 +170,10 @@ public final class CameraOverlay {
 
     // MARK: Presentation
 
-    private func present(in area: CGRect) {
-        let moved = self.area != area
+    private func present(in area: CGRect, avoiding obstacle: CGRect?) {
+        let moved = self.area != area || self.obstacle != obstacle
         self.area = area
+        self.obstacle = obstacle
         let screens = NSScreen.screens
         let index = CameraGeometry.screenIndex(for: area, screenFrames: screens.map(\.frame))
         visibleFrame = index.map { screens[$0].visibleFrame }
@@ -240,18 +265,41 @@ public final class CameraOverlay {
         area.map { CameraGeometry.bounds(for: $0, visibleFrame: visibleFrame, diameter: diameter) }
     }
 
-    /// The remembered spot if the bubble fits there, otherwise the bottom-left corner.
+    /// The user's own spot for a bubble of `diameter`, before anything pushes it aside: the spot
+    /// held for a recording, else the remembered spot, when the bubble fits there, otherwise the
+    /// bottom-left corner.
+    private func chosenOrigin(diameter: CGFloat, in bounds: CGRect) -> CGPoint {
+        if let heldOrigin, CameraGeometry.fits(origin: heldOrigin, diameter: diameter, in: bounds) {
+            return heldOrigin
+        }
+        return CameraGeometry.placement(remembered: CameraPlacementStore.remembered, diameter: diameter, in: bounds)
+    }
+
+    /// `origin` moved clear of the capture toolbar while it's up.
+    private func clearOfObstacle(_ origin: CGPoint, diameter: CGFloat, in bounds: CGRect) -> CGPoint {
+        CameraGeometry.avoiding(obstacle, origin: origin, diameter: diameter, in: bounds)
+    }
+
+    /// The user's spot, moved clear of the toolbar while it's up. The remembered spot stays the
+    /// user's own.
     private func place() {
         guard let bounds = bounds(diameter: diameter) else { return }
-        let origin = CameraGeometry.placement(remembered: CameraPlacementStore.remembered, diameter: diameter, in: bounds)
+        let origin = clearOfObstacle(chosenOrigin(diameter: diameter, in: bounds), diameter: diameter, in: bounds)
         setFrame(CameraGeometry.frame(origin: origin, diameter: diameter))
     }
 
     private func resizeKeepingCentre() {
         guard let panel, let bounds = bounds(diameter: diameter) else { return }
-        let origin = CameraGeometry.resizedOrigin(from: panel.frame, to: diameter, in: bounds)
+        // Keep the centre of the user's spot, not of wherever the toolbar pushed the bubble.
+        var current = panel.frame
+        if obstacle != nil, let oldBounds = self.bounds(diameter: current.width) {
+            current = CameraGeometry.frame(origin: chosenOrigin(diameter: current.width, in: oldBounds), diameter: current.width)
+        }
+        let origin = CameraGeometry.resizedOrigin(from: current, to: diameter, in: bounds)
         CameraPlacementStore.remembered = origin
-        setFrame(CameraGeometry.frame(origin: origin, diameter: diameter))
+        heldOrigin = nil
+        let shown = clearOfObstacle(origin, diameter: diameter, in: bounds)
+        setFrame(CameraGeometry.frame(origin: shown, diameter: diameter))
     }
 
     private func setFrame(_ frame: CGRect) {
@@ -272,14 +320,15 @@ public final class CameraOverlay {
 
     func dragMoved() {
         guard let panel, let drag, let bounds = bounds(diameter: panel.frame.width) else { return }
-        let origin = CameraGeometry.draggedOrigin(
+        let dragged = CameraGeometry.draggedOrigin(
             start: drag.origin,
             pointerStart: drag.pointer,
             pointer: NSEvent.mouseLocation,
             diameter: panel.frame.width,
             in: bounds
         )
-        panel.setFrameOrigin(origin)
+        // The bubble can't be dropped onto the capture toolbar.
+        panel.setFrameOrigin(clearOfObstacle(dragged, diameter: panel.frame.width, in: bounds))
     }
 
     func dragEnded() {
@@ -287,32 +336,39 @@ public final class CameraOverlay {
         drag = nil
         guard let panel, panel.frame.origin != start else { return }
         CameraPlacementStore.remembered = panel.frame.origin
+        heldOrigin = nil
     }
 
-    /// For VoiceOver, which can't drag.
-    func move(to corner: CameraGeometry.Corner) {
-        guard let panel, let bounds = bounds(diameter: panel.frame.width) else { return }
+    /// For the keyboard (Options › Camera › Position) and VoiceOver, which can't drag. VoiceOver
+    /// can also move the bubble during a recording.
+    func moveBubble(to corner: CameraGeometry.Corner) {
+        guard let panel, panel.isVisible, let bounds = bounds(diameter: panel.frame.width) else { return }
         let origin = CameraGeometry.cornerOrigin(corner, diameter: panel.frame.width, in: bounds)
-        panel.setFrameOrigin(origin)
         CameraPlacementStore.remembered = origin
+        heldOrigin = nil
+        panel.setFrameOrigin(clearOfObstacle(origin, diameter: panel.frame.width, in: bounds))
     }
 
-    func makeMenu() -> NSMenu {
-        CameraMenu.make(
+    /// The bubble's menu while choosing what to record. Nil while a recording owns the bubble: a
+    /// menu is a window of its own that the video would include. The recording's control bar and
+    /// the VoiceOver actions offer Hide Camera then.
+    func makeMenu() -> NSMenu? {
+        guard !ownership.isOwned else { return nil }
+        return CameraMenu.make(
             current: Prefs.recordCameraSize,
             setSize: { [weak self] size in self?.setSize(size) },
             hideCamera: { [weak self] in self?.hideCamera() }
         )
     }
 
-    private func setSize(_ size: CameraBubbleSize) {
+    func setSize(_ size: CameraBubbleSize) {
         guard size != Prefs.recordCameraSize else { return }
         Prefs.recordCameraSize = size
         refreshPresentation()
     }
 
     /// "Hide Camera": turns the camera setting off, not just this bubble.
-    private func hideCamera() {
+    func hideCamera() {
         Prefs.recordCamera = false
         hide()
         announceForAccessibility("Camera off")
@@ -396,6 +452,13 @@ public final class CameraOverlay {
 
 @MainActor
 enum CameraMenu {
+    static let hideTitle = "Hide Camera"
+
+    /// The VoiceOver action that resizes the bubble.
+    nonisolated static func sizeActionName(_ size: CameraBubbleSize) -> String {
+        "Resize to \(size.displayName)"
+    }
+
     /// Small / Medium / Large (the current size checked), then Hide Camera.
     static func make(
         current: CameraBubbleSize,
@@ -409,7 +472,7 @@ enum CameraMenu {
             menu.addItem(item)
         }
         menu.addItem(.separator())
-        menu.addItem(CameraMenuItem("Hide Camera", handler: hideCamera))
+        menu.addItem(CameraMenuItem(hideTitle, handler: hideCamera))
         return menu
     }
 }
@@ -453,7 +516,8 @@ final class CameraBubblePanel: FloatingPanel {
 
 /// The round camera feed (aspect-filled, mirrored like a selfie view) or, before the camera runs,
 /// a neutral placeholder. A two-tone hairline edge keeps it readable on light and dark
-/// backgrounds. Drag to move; right-click or Control-click for the menu.
+/// backgrounds. Drag to move; right-click or Control-click for the menu while choosing what to
+/// record.
 final class CameraBubbleView: NSView {
     weak var controller: CameraOverlay?
     let previewLayer: AVCaptureVideoPreviewLayer
@@ -621,13 +685,26 @@ final class CameraBubbleView: NSView {
         return true
     }
 
+    /// The corners, the sizes and Hide Camera. They work during a recording too, when the bubble
+    /// shows no menu.
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        CameraGeometry.Corner.allCases.map { corner in
+        var actions = CameraGeometry.Corner.allCases.map { corner in
             NSAccessibilityCustomAction(name: corner.actionName) { [weak self] in
-                self?.controller?.move(to: corner)
+                self?.controller?.moveBubble(to: corner)
                 return true
             }
         }
+        for size in CameraBubbleSize.allCases {
+            actions.append(NSAccessibilityCustomAction(name: CameraMenu.sizeActionName(size)) { [weak self] in
+                self?.controller?.setSize(size)
+                return true
+            })
+        }
+        actions.append(NSAccessibilityCustomAction(name: CameraMenu.hideTitle) { [weak self] in
+            self?.controller?.hideCamera()
+            return true
+        })
+        return actions
     }
 }
 

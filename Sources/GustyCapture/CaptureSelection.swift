@@ -149,9 +149,11 @@ public enum CaptureSelection {
 
         switch action {
         case let .record(rect, _):
-            session.restoreFocus()
+            // The countdown panel takes key only once the previous app is active again; otherwise
+            // that app's activation lands later and takes Esc away from the countdown.
+            await session.restoreFocusBeforeLiveCapture()
             guard await Countdown.run(seconds: timer, on: screen) else {
-                AppRouter.shared.showCameraPreview(nil)
+                AppRouter.shared.showCameraPreview(nil, nil)
                 return nil
             }
             return .record(rect: rect, screen: screen)
@@ -186,7 +188,15 @@ public enum CaptureSelection {
 
         case let .captureWindow(candidate, _):
             // The window is captured live, so its app gets focus back (and redraws as active) first.
-            if !keepsFocus { await session.restoreFocus(beforeCapturing: candidate) }
+            if !keepsFocus {
+                // A countdown panel takes key only after the previous app is active again; otherwise
+                // that app's activation lands later and Esc goes to it instead of the countdown.
+                if timer > 0 {
+                    await session.restoreFocusBeforeLiveCapture()
+                } else {
+                    await session.restoreFocus(beforeCapturing: candidate)
+                }
+            }
             guard await Countdown.run(seconds: timer, on: screen) else {
                 session.restoreFocus()
                 return nil

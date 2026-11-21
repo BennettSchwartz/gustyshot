@@ -105,10 +105,9 @@ final class CaptureCoordinator {
             await recognizeText(in: capture)
         case .recordingRegion(let rect, let screen):
             do {
+                // `start` removes the camera bubble itself on every path that throws.
                 try await ScreenRecorder.shared.start(rect: rect, screen: screen)
             } catch {
-                // The capture toolbar left the camera preview up for this recording.
-                if !ScreenRecorder.shared.isBusy { AppRouter.shared.showCameraPreview(nil) }
                 handle(error)
             }
         case .nothing:

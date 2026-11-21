@@ -34,12 +34,17 @@ public final class AppRouter {
     public var openHistory: () -> Void = {}
     public var showOnboarding: () -> Void = {}
 
-    /// Show the live camera bubble (GustyRecord) for a recording of `area` (AppKit global
-    /// coordinates), keeping the bubble inside that area so it ends up in the video. Pass nil to
-    /// hide it. The capture toolbar calls this while you choose what to record, so you can place
-    /// the bubble first; `ScreenRecorder` keeps it up while recording and hides it afterwards.
-    /// Does nothing unless `Prefs.recordCamera` is on.
-    public var showCameraPreview: (_ area: CGRect?) -> Void = { _ in }
+    /// Show the camera bubble (GustyRecord) for a recording of `area` (AppKit global
+    /// coordinates), keeping the bubble inside that area so it ends up in the video, and clear of
+    /// `avoiding` (the capture toolbar's glass frame, AppKit global), so it never covers the
+    /// toolbar's buttons. Pass a nil area to hide it. The capture toolbar calls this while you
+    /// choose what to record, so you can place the bubble first; `ScreenRecorder` keeps it up
+    /// while recording and hides it afterwards. Does nothing unless `Prefs.recordCamera` is on.
+    public var showCameraPreview: (_ area: CGRect?, _ avoiding: CGRect?) -> Void = { _, _ in }
+
+    /// Move the camera bubble to `corner` of its area: the keyboard's way to do what dragging
+    /// does. Does nothing while the bubble isn't shown.
+    public var moveCameraBubble: (_ corner: CameraBubbleCorner) -> Void = { _ in }
 
     /// The menu bar icon's button when it's actually visible (nil if hidden, e.g. behind the
     /// notch or turned off in System Settings). Used to anchor a popover pointing at it.

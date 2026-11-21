@@ -131,6 +131,8 @@ final class CaptureToolbarSession: OverlayEventHandler {
 
     private var overlays: [(window: OverlayWindow, view: CaptureToolbarOverlayView)] = []
     private var toolbar: CaptureToolbarHostingView?
+    /// The toolbar's glass (AppKit global), which the camera bubble stays clear of.
+    private var toolbarGlassFrame: CGRect?
     /// The screen the toolbar is on, which is also the one the screen modes capture or record.
     private var target: Int
     private var continuation: CheckedContinuation<Result, Never>?
@@ -198,8 +200,9 @@ final class CaptureToolbarSession: OverlayEventHandler {
         toolbar.onSizeChange = { [weak self] in self?.schedulePlacement() }
         self.toolbar = toolbar
 
-        enterMode()
+        // The toolbar goes first, so the camera preview knows where to stay clear of it.
         placeToolbar()
+        enterMode()
 
         activation.activateSelf()
         for (i, overlay) in overlays.enumerated() where i != target {
@@ -386,6 +389,11 @@ final class CaptureToolbarSession: OverlayEventHandler {
                                                       visibleFrame: screens[target].visibleFrame)
         let local = view.local(frame)
         if toolbar.frame != local { toolbar.frame = local }
+        let glass = CaptureToolbarLayout.glassFrame(toolbarFrame: frame)
+        guard glass != toolbarGlassFrame else { return }
+        toolbarGlassFrame = glass
+        // The size changes after a mode switch, a moment after the bubble was placed.
+        if cameraShown { updateCameraPreview() }
     }
 
     /// Re-centres the toolbar after the current layout pass (its new size isn't known while SwiftUI is
@@ -415,7 +423,8 @@ final class CaptureToolbarSession: OverlayEventHandler {
         }
     }
 
-    /// Shows the camera preview inside what would be recorded, or hides it outside the record modes.
+    /// Shows the camera preview inside what would be recorded and clear of the toolbar, or hides it
+    /// outside the record modes.
     private func updateCameraPreview() {
         guard model.camera,
               let area = CaptureToolbarLogic.recordingArea(mode: model.mode, selection: editor.selection,
@@ -423,14 +432,14 @@ final class CaptureToolbarSession: OverlayEventHandler {
             hideCameraPreview(force: false)
             return
         }
-        AppRouter.shared.showCameraPreview(area)
+        AppRouter.shared.showCameraPreview(area, toolbarGlassFrame)
         cameraShown = true
     }
 
     private func hideCameraPreview(force: Bool) {
         guard cameraShown || force else { return }
         cameraShown = false
-        AppRouter.shared.showCameraPreview(nil)
+        AppRouter.shared.showCameraPreview(nil, nil)
     }
 
     /// A preference changed, possibly outside the toolbar (the bubble hid itself from its own menu).
@@ -519,6 +528,10 @@ final class CaptureToolbarSession: OverlayEventHandler {
             setCamera(true)
         case let .cameraSize(size):
             Prefs.recordCameraSize = size
+        case let .cameraPosition(corner):
+            // Turning the camera on first makes sure there's a bubble to move.
+            setCamera(true)
+            AppRouter.shared.moveCameraBubble(corner)
         case let .systemAudio(isOn):
             Prefs.recordSystemAudio = isOn
         case let .showPointer(isOn):
@@ -561,10 +574,21 @@ final class CaptureToolbarSession: OverlayEventHandler {
     }
 
     private func spokenHelp() -> String {
-        switch model.mode {
-        case .captureArea, .recordArea: "Drag to select an area. Arrow keys move it, Option-arrow keys resize it."
-        case .captureWindow: "Click a window to capture it. Arrow keys choose a window."
-        case .captureScreen, .recordScreen: "Click a screen to choose it."
+        Self.spokenHelp(mode: model.mode, screenCount: frames.count)
+    }
+
+    /// The keys for `mode`, for VoiceOver only (the overlay shows no hints on screen). The arrow
+    /// keys choose a screen only when there's more than one.
+    static func spokenHelp(mode: CaptureToolbarMode, screenCount: Int) -> String {
+        let confirm = mode.isRecording ? "Return records" : "Return captures"
+        switch mode {
+        case .captureArea, .recordArea:
+            return "Drag to select an area. Arrow keys move it, Option-arrow keys resize it. \(confirm), Escape cancels."
+        case .captureWindow:
+            return "Click a window, or use the arrow keys to choose one. Return captures it, Escape cancels."
+        case .captureScreen, .recordScreen:
+            let choose = screenCount > 1 ? "Click a screen or use the arrow keys to choose one. " : ""
+            return "\(choose)\(confirm), Escape cancels."
         }
     }
 

@@ -47,7 +47,7 @@ enum CameraAccess {
     static func note(for outcome: Outcome) -> String? {
         switch outcome {
         case .granted: nil
-        case .denied: "Recording without the camera. Camera access is off."
+        case .denied: "Recording without the camera. Allow GustyShot in System Settings › Privacy & Security › Camera."
         case .noDevice: "Recording without the camera because none is connected."
         }
     }

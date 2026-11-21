@@ -24,6 +24,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private let tabController = SettingsTabViewController()
     private let screenAccess = ScreenRecordingAccessModel()
+    private let mediaAccess = MediaAccessModel()
     private weak var activePane: SettingsPaneController?
     private var hasBeenPositioned = false
     private var resizeScheduled = false
@@ -53,7 +54,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
                 self.scheduleResize(animated: true)
             }
             if tab == .privacy {
-                pane.onActiveChange = { [weak self] active in self?.screenAccess.setMonitoring(active) }
+                pane.onActiveChange = { [weak self] active in
+                    self?.screenAccess.setMonitoring(active)
+                    if active { self?.mediaAccess.refresh() }
+                }
             }
 
             let item = NSTabViewItem(viewController: pane)
@@ -74,7 +78,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         case .general: AnyView(GeneralSettingsView())
         case .capture: AnyView(CaptureSettingsView())
         case .shortcuts: AnyView(ShortcutsSettingsView(hotkeys: HotkeyCenter.shared))
-        case .privacy: AnyView(PrivacySettingsView(history: HistoryStore.shared, screenAccess: screenAccess))
+        case .privacy: AnyView(PrivacySettingsView(history: HistoryStore.shared, screenAccess: screenAccess,
+                                                   mediaAccess: mediaAccess))
         case .about: AnyView(AboutSettingsView())
         }
     }
