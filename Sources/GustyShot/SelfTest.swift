@@ -94,7 +94,7 @@ enum SelfTest {
         try require(registered[Prefs.Key.imageFormat] as? String == ImageFormat.png.rawValue, "default image format isn't PNG")
         try require(registered[Prefs.Key.fileNameTemplate] as? String == FileNamer.defaultTemplate, "default file-name template differs")
         try require((1...60).contains(Prefs.selfTimerSeconds), "self-timer out of range")
-        try require([15, 24, 30, 60].contains(Prefs.recordFPS), "recording frame rate out of range")
+        try require(Prefs.recordFPSChoices.contains(Prefs.recordFPS), "recording frame rate out of range")
         let actions = HotkeyAction.allCases.compactMap { $0.defaultCombo }
         try require(Set(actions).count == actions.count, "two default shortcuts are the same")
         return "\(expected.count) keys registered, \(actions.count) default shortcuts, all distinct"

@@ -69,6 +69,7 @@ public enum Prefs {
         public static let recordShowCursor = "recordShowCursor"
         public static let recordShowClicks = "recordShowClicks"
         public static let recordMicrophone = "recordMicrophone"
+        public static let recordMicrophoneDevice = "recordMicrophoneDevice"
         public static let recordSystemAudio = "recordSystemAudio"
         public static let recordCamera = "recordCamera"
         public static let recordCameraDevice = "recordCameraDevice"
@@ -104,7 +105,7 @@ public enum Prefs {
             Key.showMagnifier: false,
             Key.downscaleRetina: false,
             Key.selfTimerSeconds: 5,
-            Key.recordFPS: 30,
+            Key.recordFPS: 60,
             Key.recordShowCursor: true,
             Key.recordShowClicks: true,
             Key.recordMicrophone: false,
@@ -214,8 +215,16 @@ public enum Prefs {
 
     // MARK: Recording
 
+    /// Frame rates offered for recordings. A recording never exceeds its display's refresh rate
+    /// (`NSScreen.maximumFramesPerSecond`), so the recorder clamps to that at start.
+    public static let recordFPSChoices = [24, 30, 60, 90, 120, 144, 165, 240]
+
+    /// The requested recording frame rate (see `recordFPSChoices`).
     public static var recordFPS: Int {
-        get { [15, 24, 30, 60].contains(d.integer(forKey: Key.recordFPS)) ? d.integer(forKey: Key.recordFPS) : 30 }
+        get {
+            let value = d.integer(forKey: Key.recordFPS)
+            return recordFPSChoices.contains(value) ? value : 60
+        }
         set { d.set(newValue, forKey: Key.recordFPS) }
     }
 
@@ -237,6 +246,13 @@ public enum Prefs {
     public static var recordSystemAudio: Bool {
         get { d.bool(forKey: Key.recordSystemAudio) }
         set { d.set(newValue, forKey: Key.recordSystemAudio) }
+    }
+
+    /// Core Audio unique ID of the microphone to record (`AVCaptureDevice.uniqueID`, which
+    /// `SCStreamConfiguration.microphoneCaptureDeviceID` accepts); nil means the system default.
+    public static var recordMicrophoneDevice: String? {
+        get { d.string(forKey: Key.recordMicrophoneDevice).flatMap { $0.isEmpty ? nil : $0 } }
+        set { d.set(newValue, forKey: Key.recordMicrophoneDevice) }
     }
 
     /// Show a live camera bubble on screen while recording, so the camera ends up in the video.
