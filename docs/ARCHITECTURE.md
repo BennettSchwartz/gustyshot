@@ -106,13 +106,17 @@ public enum CaptureToolbarOutcome {
 ```
 The capture toolbar holds every recording-only option. `RecordingSession` also reads
 `Prefs.hideDesktopIcons`, which Settings › Capture sets for screenshots and recordings alike. The
-toolbar's Options menu writes `Prefs` directly, and the recorder reads them when a recording
-starts. Its Save to section sets `Prefs.afterCaptureSave` and `Prefs.afterCaptureCopyToClipboard`
-the way macOS does: the folder saves only, and Clipboard copies only. Other Location… hides the
-overlay, picks a folder with `NSOpenPanel` and calls `SaveLocation.setCustomFolder`. The menu
-lists microphones and cameras with `AVCaptureDevice.DiscoverySession`, which needs no permission
-and opens no device. Picking None turns `Prefs.recordMicrophone` or `Prefs.recordCamera` off, and
-picking a device stores it and turns the setting on. It offers the frame rates that the recorded
+toolbar's controls and menus write `Prefs` directly, and the recorder reads them when a recording
+starts. In the record modes each input toggle (`CaptureToolbarInput`) flips the `Prefs` setting
+behind it, such as `Prefs.recordMicrophone`. The toolbar follows
+`UserDefaults.didChangeNotification` to stay in step, such as when the bubble hides itself. The
+Options menu's Save to section sets `Prefs.afterCaptureSave` and
+`Prefs.afterCaptureCopyToClipboard` the way macOS does: the folder saves only, and Clipboard copies
+only. Other Location… hides the overlay and picks a folder with `NSOpenPanel`.
+`SaveLocation.setCustomFolder` then stores it. The Microphone and Camera menus (`CaptureToolbarMenuKind`) list
+devices with `AVCaptureDevice.DiscoverySession`, which needs no permission and opens no device.
+Picking None turns `Prefs.recordMicrophone` or `Prefs.recordCamera` off, and picking a device
+stores it and turns the setting on. Options › Frame Rate offers the rates that the recorded
 screen's `NSScreen.maximumFramesPerSecond` allows, and always every rate up to 60 fps. The toolbar
 never opens a device:
 the camera bubble shows a placeholder while you choose, and the camera starts only once a

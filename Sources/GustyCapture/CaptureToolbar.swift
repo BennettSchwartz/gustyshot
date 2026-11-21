@@ -50,6 +50,63 @@ enum CaptureToolbarMode: String, CaseIterable, Sendable {
     }
 }
 
+/// What a recording takes in besides the screen: the toolbar shows a toggle for each in the record
+/// modes, and the microphone and the camera also get a menu of devices.
+enum CaptureToolbarInput: CaseIterable, Sendable {
+    case microphone
+    case systemAudio
+    case camera
+
+    var title: String {
+        switch self {
+        case .microphone: "Microphone"
+        case .systemAudio: "System Audio"
+        case .camera: "Camera"
+        }
+    }
+
+    /// The menu its chevron opens, or nil for none.
+    var menu: CaptureToolbarMenuKind? {
+        switch self {
+        case .microphone: .microphone
+        case .systemAudio: nil
+        case .camera: .camera
+        }
+    }
+
+    func symbolName(isOn: Bool) -> String {
+        switch self {
+        case .microphone: isOn ? "mic.fill" : "mic.slash"
+        case .systemAudio: isOn ? "speaker.wave.2.fill" : "speaker.slash"
+        case .camera: isOn ? "video.fill" : "video.slash"
+        }
+    }
+
+    /// The tooltip while no such device is connected (system audio always has one).
+    var unavailableHelp: String? {
+        switch self {
+        case .microphone: "No microphone"
+        case .systemAudio: nil
+        case .camera: "No camera"
+        }
+    }
+}
+
+/// The toolbar's menus, each opened by a button on it.
+enum CaptureToolbarMenuKind: Hashable, CaseIterable, Sendable {
+    case options
+    case microphone
+    case camera
+
+    var title: String {
+        switch self {
+        case .options: "Options"
+        case .microphone: "Microphone"
+        case .camera: "Camera"
+        }
+    }
+}
+
 /// The self-timer choices in the Options menu.
 enum CaptureToolbarTimer: Int, CaseIterable, Sendable {
     case none = 0
@@ -228,6 +285,15 @@ enum CaptureToolbarLayout {
         return CGSize(width: frame.minX - home.minX, height: frame.minY - home.minY)
     }
 
+    /// The offset that keeps the toolbar's leading edge where `previous` had it once its size becomes
+    /// `size`, such as when a mode switch adds or removes controls. The toolbar then grows or shrinks
+    /// on its trailing side, so the mode buttons stay under the pointer.
+    static func offset(keepingLeadingEdgeOf previous: CGRect, size: CGSize, screenFrame: CGRect,
+                       visibleFrame: CGRect) -> CGSize {
+        let applied = offset(of: previous, size: previous.size, screenFrame: screenFrame, visibleFrame: visibleFrame)
+        return CGSize(width: applied.width + (size.width - previous.width) / 2, height: applied.height)
+    }
+
     /// The toolbar's glass inside a frame from `toolbarFrame(size:screenFrame:visibleFrame:)`.
     static func glassFrame(toolbarFrame: CGRect) -> CGRect {
         toolbarFrame.insetBy(dx: outerPadding, dy: outerPadding)
@@ -245,19 +311,19 @@ enum CaptureToolbarLayout {
         return CGPoint(x: x.rounded(), y: y.rounded())
     }
 
-    /// Gap between the Options button and its menu.
+    /// Gap between a menu's button and the menu.
     static let menuGap: CGFloat = 6
 
-    /// Where the Options menu's top-left corner goes, in the toolbar view's coordinates: above the
-    /// button, aligned with its leading edge. When the menu doesn't fit above (the toolbar was dragged
-    /// to the top of the screen), it goes below the button instead.
+    /// Where a toolbar menu's top-left corner goes, in the toolbar view's coordinates: above its
+    /// button, aligned with the button's leading edge. When the menu doesn't fit above (the toolbar was
+    /// dragged to the top of the screen), it goes below the button instead.
     ///
     /// - Parameters:
     ///   - button: the button's frame measured from the toolbar view's top-left corner.
     ///   - viewHeight: the toolbar view's height.
     ///   - flipped: whether the toolbar view's y axis points down.
     ///   - roomAbove: the space between the toolbar view's top edge and the top of the screen.
-    static func optionsMenuOrigin(button: CGRect, menuHeight: CGFloat, viewHeight: CGFloat, flipped: Bool,
+    static func menuOrigin(button: CGRect, menuHeight: CGFloat, viewHeight: CGFloat, flipped: Bool,
                                   roomAbove: CGFloat = .greatestFiniteMagnitude) -> CGPoint {
         let above: CGFloat = button.minY - menuGap - menuHeight
         let fitsAbove = roomAbove + above >= 0
@@ -342,23 +408,52 @@ enum CaptureToolbarDrag {
     case ended
 }
 
-/// State of the toolbar's controls. The session handles them through the callbacks. The Options menu
-/// reads and writes its settings when it opens (`CaptureToolbarOptions`).
+/// State of the toolbar's controls. The session handles them through the callbacks and keeps the
+/// input toggles in step with `Prefs`. The menus read and write their settings when they open
+/// (`CaptureToolbarOptions`).
 @MainActor
 final class CaptureToolbarModel: ObservableObject {
     @Published var mode: CaptureToolbarMode
     @Published var canConfirm = false
+    @Published var microphoneOn: Bool
+    @Published var systemAudioOn: Bool
+    @Published var cameraOn: Bool
+    /// A microphone is connected. Without one the microphone toggle can only be turned off.
+    @Published var hasMicrophone = true
+    /// A camera is connected. Without one the camera toggle can only be turned off.
+    @Published var hasCamera = true
 
-    /// The Options button's frame, measured from the toolbar view's top-left corner.
-    var optionsButtonFrame: CGRect = .zero
+    /// The frame of the button each menu opens from, measured from the toolbar view's top-left corner.
+    var menuButtonFrames: [CaptureToolbarMenuKind: CGRect] = [:]
 
     var onClose: () -> Void = {}
     var onConfirm: () -> Void = {}
     var onSelectMode: (CaptureToolbarMode) -> Void = { _ in }
-    var onShowOptions: () -> Void = {}
+    var onToggle: (CaptureToolbarInput) -> Void = { _ in }
+    var onShowMenu: (CaptureToolbarMenuKind) -> Void = { _ in }
     var onDrag: (CaptureToolbarDrag) -> Void = { _ in }
 
-    init(mode: CaptureToolbarMode) {
+    init(mode: CaptureToolbarMode, microphoneOn: Bool = false, systemAudioOn: Bool = false, cameraOn: Bool = false) {
         self.mode = mode
+        self.microphoneOn = microphoneOn
+        self.systemAudioOn = systemAudioOn
+        self.cameraOn = cameraOn
+    }
+
+    func isOn(_ input: CaptureToolbarInput) -> Bool {
+        switch input {
+        case .microphone: microphoneOn
+        case .systemAudio: systemAudioOn
+        case .camera: cameraOn
+        }
+    }
+
+    /// Whether a device for `input` is connected.
+    func isAvailable(_ input: CaptureToolbarInput) -> Bool {
+        switch input {
+        case .microphone: hasMicrophone
+        case .systemAudio: true
+        case .camera: hasCamera
+        }
     }
 }

@@ -41,19 +41,21 @@
   like the toolbar macOS shows for that shortcut. Its five modes come in the same order: Capture
   Full Screen, Capture Window, Capture Area, Record Full Screen and Record Area. In the screen and
   window modes, a click on a screen or a window captures or records it. In the area modes, adjust
-  the area and press Capture or Record (or <kbd>Return</kbd>). The Options menu has the macOS
-  sections too: Save to, Timer, Microphone, Camera and Options, where you'll find the floating
-  thumbnail, Remember Last Selection, the mouse pointer and mouse clicks. GustyShot adds system
-  audio and the camera bubble's size and position. A Frame Rate menu goes up to the display's
-  refresh rate. Drag the toolbar to move it. It opens in the mode you used last, and
+  the area and press Capture or Record (or <kbd>Return</kbd>). The record modes put your inputs on
+  the bar: turn the microphone or the camera on, and pick the device from the chevron beside it.
+  System audio has its own toggle. The Options menu follows macOS. Save to picks where captures go,
+  and Timer sets a countdown. Options holds the floating thumbnail and Remember Last Selection, and
+  shows or hides the mouse pointer. The record modes add mouse clicks and a Frame Rate menu that
+  goes up to the display's refresh rate. Drag the toolbar to move it. It opens in the mode you used
+  last, and
   <kbd>⌃⌘⎋</kbd> stops a recording. The Hide desktop icons toggle in Settings › Capture covers
   recordings as well as screenshots.
-- **Camera bubble.** Pick a camera in the capture toolbar's Options menu, and a round, mirrored
+- **Camera bubble.** Turn the camera on in the capture toolbar, and a round, mirrored
   camera view floats over your recording so the video includes it. Until the recording starts, a
   placeholder stands in for the camera. Drag the bubble anywhere inside the recorded area, clear of
-  the menu bar and the Dock, and it keeps that spot for next time. Options › Camera Bubble also
-  moves it to any corner. Right-click it to change its size or hide it, or use Hide Camera in the
-  control bar while you record.
+  the menu bar and the Dock, and it keeps that spot for next time. The camera's menu on the
+  toolbar sets its size and moves it to any corner. Right-click it to change its size or hide it,
+  or use Hide Camera in the control bar while you record.
 - **Self-timer** for full-screen captures and for the capture toolbar. Press <kbd>Esc</kbd> to
   cancel the countdown.
 - **Global shortcuts** for every action. Record your own in Settings, or hand GustyShot the standard
@@ -163,8 +165,8 @@ for you.
 | Permission | When GustyShot asks |
 |---|---|
 | Screen & System Audio Recording | GustyShot needs it for every capture. The welcome screen explains why and opens the right System Settings pane. Without it, everything except capturing keeps working. |
-| Microphone | The first time you start a recording with a microphone picked in the capture toolbar's Options menu. |
-| Camera | The first time you start a recording with a camera picked in the capture toolbar's Options menu. The feed shows on screen, and the recording captures it on your Mac. |
+| Microphone | The first time you start a recording with the microphone turned on in the capture toolbar. |
+| Camera | The first time you start a recording with the camera turned on in the capture toolbar. The feed shows on screen, and the recording captures it on your Mac. |
 | Login Items | Only if you turn on "Launch at login". macOS may ask you to approve GustyShot in System Settings. |
 
 When macOS denies the microphone or the camera, Settings › Privacy offers a button that opens the

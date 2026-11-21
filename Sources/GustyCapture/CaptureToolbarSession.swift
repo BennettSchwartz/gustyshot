@@ -133,6 +133,8 @@ final class CaptureToolbarSession: OverlayEventHandler {
     private var toolbar: CaptureToolbarHostingView?
     /// The toolbar's frame (AppKit global, including its transparent padding).
     private var toolbarFrame: CGRect?
+    /// The screen `toolbarFrame` is on.
+    private var toolbarScreen: Int?
     /// The toolbar's glass (AppKit global), which the camera bubble stays clear of.
     private var toolbarGlassFrame: CGRect?
     /// How far the toolbar was dragged from where it normally sits.
@@ -157,14 +159,12 @@ final class CaptureToolbarSession: OverlayEventHandler {
     private var pressOnToolbar = false
     /// The area was drawn, moved or resized during this session.
     private var areaChanged = false
-    /// The camera setting, kept in step with `Prefs.recordCamera`.
-    private var cameraOn = Prefs.recordCamera
     private var cameraShown = false
-    /// Connected devices, refreshed as devices come and go and whenever Options opens.
+    /// Connected devices, refreshed as devices come and go and whenever a menu opens.
     private var microphones: [CaptureDeviceChoice] = []
     private var cameras: [CaptureDeviceChoice] = []
-    /// The Options menu while it's open.
-    private var optionsMenu: NSMenu?
+    /// The toolbar menu that's open, if any.
+    private var openMenu: (kind: CaptureToolbarMenuKind, menu: NSMenu)?
 
     init(screens: [NSScreen], memory: CaptureToolbarMemory = CaptureToolbarMemory()) {
         self.screens = screens
@@ -172,7 +172,9 @@ final class CaptureToolbarSession: OverlayEventHandler {
         self.memory = memory
         let pointer = NSEvent.mouseLocation
         editor = SelectionEditor(frames: frames, pointer: pointer)
-        model = CaptureToolbarModel(mode: memory.mode)
+        // The input toggles start from the settings and follow them (`settingsDidChange()`).
+        model = CaptureToolbarModel(mode: memory.mode, microphoneOn: Prefs.recordMicrophone,
+                                    systemAudioOn: Prefs.recordSystemAudio, cameraOn: Prefs.recordCamera)
         toolbarOffset = memory.offset
         // The toolbar starts on the screen under the pointer; the area may be on another screen.
         target = CaptureToolbarLogic.screenIndex(containing: pointer, in: frames)
@@ -207,7 +209,8 @@ final class CaptureToolbarSession: OverlayEventHandler {
         model.onClose = { [weak self] in self?.cancel() }
         model.onConfirm = { [weak self] in self?.confirm() }
         model.onSelectMode = { [weak self] mode in self?.select(mode) }
-        model.onShowOptions = { [weak self] in self?.scheduleOptions() }
+        model.onToggle = { [weak self] input in self?.toggle(input) }
+        model.onShowMenu = { [weak self] menu in self?.scheduleMenu(menu) }
         model.onDrag = { [weak self] drag in self?.dragToolbar(drag) }
         let toolbar = CaptureToolbarHostingView(rootView: CaptureToolbarView(model: model))
         toolbar.sizingOptions = [.intrinsicContentSize]
@@ -249,7 +252,8 @@ final class CaptureToolbarSession: OverlayEventHandler {
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.becameActive = true }
         })
-        // The camera bubble's Hide Camera item turns the camera setting off: keep in step.
+        // Keep the input toggles in step, such as when the camera bubble's Hide Camera item turns the
+        // camera off.
         observers.append(center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsDidChange() }
         })
@@ -295,10 +299,11 @@ final class CaptureToolbarSession: OverlayEventHandler {
         model.onClose = {}
         model.onConfirm = {}
         model.onSelectMode = { _ in }
-        model.onShowOptions = {}
+        model.onToggle = { _ in }
+        model.onShowMenu = { _ in }
         model.onDrag = { _ in }
-        optionsMenu?.cancelTrackingWithoutAnimation()
-        optionsMenu = nil
+        openMenu?.menu.cancelTrackingWithoutAnimation()
+        openMenu = nil
         for overlay in overlays {
             overlay.view.handler = nil
             overlay.window.orderOut(nil)
@@ -353,7 +358,7 @@ final class CaptureToolbarSession: OverlayEventHandler {
         memory.mode = mode
         enterMode()
         render()
-        // The record modes add controls: keep the toolbar centred.
+        // The record modes add the input toggles: place the toolbar for its new width.
         schedulePlacement()
         announceForAccessibility(spokenStatus())
     }
@@ -401,9 +406,17 @@ final class CaptureToolbarSession: OverlayEventHandler {
             toolbar.removeFromSuperview()
             view.addSubview(toolbar)
         }
-        let frame = CaptureToolbarLayout.toolbarFrame(size: toolbar.fittingSize, screenFrame: frames[target],
+        let size = toolbar.fittingSize
+        // A mode switch changed the toolbar's width: keep Close and the modes where they were.
+        if let previous = toolbarFrame, toolbarScreen == target, dragStartOffset == nil, previous.width != size.width {
+            toolbarOffset = CaptureToolbarLayout.offset(keepingLeadingEdgeOf: previous, size: size,
+                                                        screenFrame: frames[target],
+                                                        visibleFrame: screens[target].visibleFrame)
+        }
+        let frame = CaptureToolbarLayout.toolbarFrame(size: size, screenFrame: frames[target],
                                                       visibleFrame: screens[target].visibleFrame, offset: toolbarOffset)
         toolbarFrame = frame
+        toolbarScreen = target
         let local = view.local(frame)
         if toolbar.frame != local { toolbar.frame = local }
         let glass = CaptureToolbarLayout.glassFrame(toolbarFrame: frame)
@@ -449,24 +462,43 @@ final class CaptureToolbarSession: OverlayEventHandler {
         return toolbar.frame.contains(view.local(point))
     }
 
-    // MARK: Camera
+    // MARK: Inputs
 
+    /// The microphone, system audio or camera toggle was clicked.
+    private func toggle(_ input: CaptureToolbarInput) {
+        guard continuation != nil else { return }
+        let isOn = !model.isOn(input)
+        // A toggle without a device can only be turned off (the button is disabled otherwise).
+        guard !isOn || model.isAvailable(input) else { return }
+        switch input {
+        case .microphone:
+            model.microphoneOn = isOn
+            Prefs.recordMicrophone = isOn
+        case .systemAudio:
+            model.systemAudioOn = isOn
+            Prefs.recordSystemAudio = isOn
+        case .camera:
+            setCamera(isOn)
+        }
+    }
+
+    /// The model changes before the setting, so `settingsDidChange()` has nothing left to do.
     private func setCamera(_ isOn: Bool) {
         if isOn {
+            model.cameraOn = true
             Prefs.recordCamera = true
-            cameraOn = true
             updateCameraPreview()
         } else {
             hideCameraPreview(force: true)
+            model.cameraOn = false
             Prefs.recordCamera = false
-            cameraOn = false
         }
     }
 
     /// Shows the camera preview inside what would be recorded and clear of the toolbar, or hides it
     /// outside the record modes.
     private func updateCameraPreview() {
-        guard cameraOn, !choosingFolder,
+        guard model.cameraOn, !choosingFolder,
               let area = CaptureToolbarLogic.recordingArea(mode: model.mode, selection: editor.selection,
                                                            target: target, screenFrames: frames) else {
             hideCameraPreview(force: false)
@@ -485,10 +517,14 @@ final class CaptureToolbarSession: OverlayEventHandler {
     /// A preference changed, possibly outside the toolbar (the bubble hid itself from its own menu).
     private func settingsDidChange() {
         guard continuation != nil else { return }
-        let isOn = Prefs.recordCamera
-        guard isOn != cameraOn else { return }
-        cameraOn = isOn
-        if isOn {
+        let microphoneOn = Prefs.recordMicrophone
+        if microphoneOn != model.microphoneOn { model.microphoneOn = microphoneOn }
+        let systemAudioOn = Prefs.recordSystemAudio
+        if systemAudioOn != model.systemAudioOn { model.systemAudioOn = systemAudioOn }
+        let cameraOn = Prefs.recordCamera
+        guard cameraOn != model.cameraOn else { return }
+        model.cameraOn = cameraOn
+        if cameraOn {
             updateCameraPreview()
         } else {
             // The bubble has already gone.
@@ -502,41 +538,52 @@ final class CaptureToolbarSession: OverlayEventHandler {
         guard continuation != nil else { return }
         microphones = CaptureDevices.microphones()
         cameras = CaptureDevices.cameras()
+        let hasMicrophone = !microphones.isEmpty
+        if hasMicrophone != model.hasMicrophone { model.hasMicrophone = hasMicrophone }
+        let hasCamera = !cameras.isEmpty
+        if hasCamera != model.hasCamera { model.hasCamera = hasCamera }
     }
 
-    /// A microphone or camera was connected or disconnected: update the menu if it's open.
+    /// A microphone or camera was connected or disconnected: update the open menu, if any, and bring
+    /// up or take down the bubble when the first camera arrives or the last one goes.
     private func devicesDidChange() {
+        guard continuation != nil else { return }
+        let hadCamera = model.hasCamera
         refreshDevices()
-        if let optionsMenu { fillOptions(optionsMenu) }
-    }
-
-    // MARK: Options
-
-    /// Opens Options once the button's action has finished.
-    private func scheduleOptions() {
-        DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated { self?.showOptions() }
+        if let openMenu { fill(openMenu.menu, as: openMenu.kind) }
+        if model.cameraOn, model.hasCamera != hadCamera {
+            hideCameraPreview(force: true)
+            updateCameraPreview()
         }
     }
 
-    /// Shows the Options menu above its button. It's built as it opens, so the device lists and the
-    /// frame rates for the screen being recorded are current.
-    private func showOptions() {
-        guard continuation != nil, optionsMenu == nil, let toolbar else { return }
-        refreshDevices()
-        let menu = NSMenu(title: "Options")
-        fillOptions(menu)
-        let roomAbove = toolbarFrame.map { frames[target].maxY - $0.maxY } ?? .greatestFiniteMagnitude
-        let origin = CaptureToolbarLayout.optionsMenuOrigin(button: model.optionsButtonFrame, menuHeight: menu.size.height,
-                                                            viewHeight: toolbar.bounds.height, flipped: toolbar.isFlipped,
-                                                            roomAbove: roomAbove)
-        optionsMenu = menu
-        menu.popUp(positioning: nil, at: origin, in: toolbar)
-        optionsMenu = nil
+    // MARK: Menus
+
+    /// Opens `kind` once its button's action has finished.
+    private func scheduleMenu(_ kind: CaptureToolbarMenuKind) {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.showMenu(kind) }
+        }
     }
 
-    private func fillOptions(_ menu: NSMenu) {
-        CaptureToolbarOptionsMenu.fill(menu, with: currentOptions().menuEntries) { [weak self] option in
+    /// Shows a toolbar menu above its button. It's built as it opens, so the device lists and the
+    /// frame rates for the screen being recorded are current.
+    private func showMenu(_ kind: CaptureToolbarMenuKind) {
+        guard continuation != nil, openMenu == nil, let toolbar, let button = model.menuButtonFrames[kind] else { return }
+        refreshDevices()
+        let menu = NSMenu(title: kind.title)
+        fill(menu, as: kind)
+        let roomAbove = toolbarFrame.map { frames[target].maxY - $0.maxY } ?? .greatestFiniteMagnitude
+        let origin = CaptureToolbarLayout.menuOrigin(button: button, menuHeight: menu.size.height,
+                                                            viewHeight: toolbar.bounds.height, flipped: toolbar.isFlipped,
+                                                            roomAbove: roomAbove)
+        openMenu = (kind, menu)
+        menu.popUp(positioning: nil, at: origin, in: toolbar)
+        openMenu = nil
+    }
+
+    private func fill(_ menu: NSMenu, as kind: CaptureToolbarMenuKind) {
+        CaptureToolbarOptionsMenu.fill(menu, with: currentOptions().entries(for: kind)) { [weak self] option in
             self?.choose(option)
         }
     }
@@ -568,6 +615,7 @@ final class CaptureToolbarSession: OverlayEventHandler {
             memory.timer = choice
         case let .microphone(deviceID):
             if let deviceID { Prefs.recordMicrophoneDevice = deviceID }
+            model.microphoneOn = deviceID != nil
             Prefs.recordMicrophone = deviceID != nil
         case let .camera(deviceID):
             if let deviceID { Prefs.recordCameraDevice = deviceID }
@@ -586,8 +634,6 @@ final class CaptureToolbarSession: OverlayEventHandler {
             if model.mode.isRecording { Prefs.recordShowCursor = isOn } else { Prefs.showCursorInScreenshots = isOn }
         case let .showClicks(isOn):
             Prefs.recordShowClicks = isOn
-        case let .systemAudio(isOn):
-            Prefs.recordSystemAudio = isOn
         }
     }
 

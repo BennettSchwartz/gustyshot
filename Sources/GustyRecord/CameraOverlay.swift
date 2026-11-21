@@ -75,8 +75,8 @@ public final class CameraOverlay {
 
     private init() {
         let center = NotificationCenter.default
-        // The capture toolbar's Options menu (or the bubble's own menu) changed the camera, its size or
-        // turned it off.
+        // The capture toolbar's camera toggle or Camera menu (or the bubble's own menu) changed the
+        // camera, its size or turned it off.
         _ = center.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsDidChange() }
         }
@@ -100,7 +100,7 @@ public final class CameraOverlay {
     }
 
     /// Moves the bubble to `corner` of its area, as dragging there would: the keyboard's way to
-    /// place it (Options › Camera › Position). Does nothing while the bubble isn't shown or a
+    /// place it (the capture toolbar's Camera menu › Position). Does nothing while the bubble isn't shown or a
     /// recording owns it.
     public func move(to corner: CameraBubbleCorner) {
         guard !ownership.isOwned else { return }
@@ -339,7 +339,7 @@ public final class CameraOverlay {
         heldOrigin = nil
     }
 
-    /// For the keyboard (Options › Camera › Position) and VoiceOver, which can't drag. VoiceOver
+    /// For the keyboard (the capture toolbar's Camera menu › Position) and VoiceOver, which can't drag. VoiceOver
     /// can also move the bubble during a recording.
     func moveBubble(to corner: CameraGeometry.Corner) {
         guard let panel, panel.isVisible, let bounds = bounds(diameter: panel.frame.width) else { return }

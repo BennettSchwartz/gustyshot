@@ -33,8 +33,8 @@ availability checks:
     **Record**) and `.glass` for the rest.
   - Buttons inside a glass panel use `.bordered` and `.borderedProminent`, because glass never goes
     on glass. The scrolling capture panel's Cancel and **Done** are an example. A row of choices on
-    a glass capsule, such as the capture toolbar's modes, uses plain buttons instead, and the
-    selected choice sits on a highlight.
+    a glass capsule, such as the capture toolbar's modes or its input toggles, uses plain buttons
+    instead, and the selected choice or a toggle that's on sits on a highlight.
 - **Tint sparingly and with meaning.** Recording is `.red`. Don't tint everything with the accent
   colour.
 - **Corner radii are concentric with their container:** inner radius = outer radius − padding.
@@ -51,27 +51,38 @@ screen. It behaves like the toolbar macOS shows for ⇧⌘5, and it follows the 
   accent colour.
 - In the screen and window modes the pointer becomes a camera, and a click captures or records
   the screen or window under it.
-- Options is a glass button with a `chevron.down` that opens a standard `NSMenu` above it (below
-  it when the toolbar sits at the top of the screen). The toolbar builds the menu each time it
-  opens, so the device lists stay current. Its sections have headers, and checkmarks mark the
-  current choices. VoiceOver announces that Options opens a menu, and its show-menu action opens
-  it too.
-  - The sections follow macOS. Save to lists the save folder, Clipboard and Other Location….
-    Timer offers None, 5 Seconds and 10 Seconds.
-  - The record modes add Microphone and Camera. Each lists None first, then the connected
-    devices by name.
-  - Options holds Show Floating Thumbnail, Remember Last Selection and Show Mouse Pointer. The
-    record modes add Show Mouse Clicks and Record System Audio, then the Frame Rate ▸ and Camera
-    Bubble ▸ submenus.
-  - Frame Rate lists the rates the recorded screen can show, and always every rate up to 60 fps.
-    Camera Bubble lists the sizes under a Size header and the four corners under a Position
-    header. A corner moves the bubble, so it carries no checkmark.
+- The record modes add a second glass capsule with the inputs a recording takes, separated by
+  dividers:
+  - The microphone and the camera each get a toggle followed by a `chevron.down` that opens their
+    menu. Each menu lists None first, then the connected devices by name. The camera's menu adds
+    the bubble's sizes under a Size header and, while the bubble shows, the four corners under a
+    Position header. A corner moves the bubble, so it carries no checkmark.
+  - System audio gets a toggle with no menu.
+  - A toggle that's on shows its filled symbol in the accent colour and sits on a highlight. One
+    that's off shows the slashed symbol.
+  - Without a connected device the toggle dims and its tooltip says so. One that's off won't turn
+    on, and one that's on stays clickable so you can turn it off. VoiceOver reads each one as a
+    toggle with its state, and adds the missing device to an on state.
+- Options is a glass button with a `chevron.down`. Like the device chevrons, it opens a standard
+  `NSMenu` above its button (below it when the toolbar sits at the top of the screen). The
+  toolbar builds each menu as it opens, so the device lists stay current. Sections have headers,
+  and checkmarks mark the current choices. VoiceOver announces that each chevron opens a menu,
+  and its show-menu action opens it too.
+  - The Options sections follow macOS. Save to lists the save folder and Clipboard, and Other
+    Location… picks another folder. Timer offers 5 Seconds and 10 Seconds, and None turns it off.
+  - The Options section holds Show Floating Thumbnail and Remember Last Selection, then Show
+    Mouse Pointer. The record modes add Show Mouse Clicks and the Frame Rate ▸ submenu, which
+    lists the rates the recorded screen can show, and always every rate up to 60 fps.
 - The primary button is `.glassProminent` and reads Capture or Record.
+- The controls use the extra-large control size, and the mode buttons and input toggles measure
+  44 × 34 pt, so the bar reads at a glance.
 - The toolbar sits centred on its screen, with its glass 24 pt above the Dock (the bottom of the
-  visible frame). Dragging its background moves it, and it keeps that spot for next time.
+  visible frame). Dragging its background moves it, and it keeps that spot for next time. When a
+  mode switch adds or removes the input toggles, Close and the modes stay put and the toolbar
+  grows or shrinks on its trailing side.
 
-Nothing on the overlay explains how to use it. The modes carry `.help` tooltips and VoiceOver
-labels, and VoiceOver help on the overlay carries the keys.
+Nothing on the overlay explains how to use it. The modes and the input toggles carry `.help`
+tooltips and VoiceOver labels, and VoiceOver help on the overlay carries the keys.
 
 ### The camera bubble
 

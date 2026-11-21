@@ -27,7 +27,7 @@ enum CaptureToolbarFrameRates {
 
 // MARK: - Devices
 
-/// A microphone or camera in the Options menu.
+/// A microphone or camera in the toolbar's Microphone or Camera menu.
 struct CaptureDeviceChoice: Equatable, Sendable {
     /// `AVCaptureDevice.uniqueID`.
     let id: String
@@ -90,7 +90,7 @@ enum CaptureDevices {
 
 // MARK: - Menu contents
 
-/// A choice made in the Options menu.
+/// A choice made in one of the toolbar's menus.
 enum CaptureToolbarOption: Equatable {
     /// Save captures to the save folder (instead of only copying them).
     case saveToFolder
@@ -111,10 +111,9 @@ enum CaptureToolbarOption: Equatable {
     case rememberSelection(Bool)
     case showPointer(Bool)
     case showClicks(Bool)
-    case systemAudio(Bool)
 }
 
-/// One line of the Options menu.
+/// One line of a toolbar menu.
 enum CaptureToolbarMenuEntry: Equatable {
     case header(String)
     case separator
@@ -122,7 +121,7 @@ enum CaptureToolbarMenuEntry: Equatable {
     case submenu(String, enabled: Bool, entries: [CaptureToolbarMenuEntry])
 }
 
-/// What the Options menu shows: the current settings, the connected devices and the screen's frame
+/// What the toolbar's menus show: the current settings, the connected devices and the screen's frame
 /// rate limit.
 struct CaptureToolbarOptions: Equatable {
     var isRecording: Bool
@@ -148,7 +147,6 @@ struct CaptureToolbarOptions: Equatable {
     /// Screenshots or recordings show the pointer, whichever the mode makes.
     var showPointer: Bool
     var showClicks: Bool
-    var systemAudio: Bool
 
     /// The settings as they are now (from `Prefs`), with the toolbar's own state.
     static func current(isRecording: Bool, timer: CaptureToolbarTimer, rememberSelection: Bool, screenMaximumFPS: Int,
@@ -173,14 +171,22 @@ struct CaptureToolbarOptions: Equatable {
             showThumbnail: Prefs.afterCaptureShowQuickAccess,
             rememberSelection: rememberSelection,
             showPointer: isRecording ? Prefs.recordShowCursor : Prefs.showCursorInScreenshots,
-            showClicks: Prefs.recordShowClicks,
-            systemAudio: Prefs.recordSystemAudio
+            showClicks: Prefs.recordShowClicks
         )
     }
 
-    /// The sections of the Mac's own screenshot toolbar: Save to, Timer, then in the record modes
-    /// Microphone and Camera, then Options. The record modes add the recording settings to Options.
-    /// Checkmarks mark the current choices.
+    /// What `menu` shows.
+    func entries(for menu: CaptureToolbarMenuKind) -> [CaptureToolbarMenuEntry] {
+        switch menu {
+        case .options: menuEntries
+        case .microphone: microphoneEntries
+        case .camera: cameraEntries
+        }
+    }
+
+    /// The Options menu: Save to, Timer and Options, the sections of the Mac's own screenshot toolbar.
+    /// The record modes add Show Mouse Clicks and the frame rate to Options. Checkmarks mark the
+    /// current choices.
     var menuEntries: [CaptureToolbarMenuEntry] {
         var entries: [CaptureToolbarMenuEntry] = [.header("Save to")]
         entries.append(.item(saveFolderName, checked: saves, option: .saveToFolder))
@@ -193,16 +199,6 @@ struct CaptureToolbarOptions: Equatable {
             entries.append(.item(choice.title, checked: choice == timer, option: .timer(choice)))
         }
 
-        if isRecording {
-            entries.append(.separator)
-            entries.append(.header("Microphone"))
-            entries += deviceEntries(isOn: microphoneOn, devices: microphones, stored: microphoneDevice,
-                                     systemDefault: defaultMicrophone, option: CaptureToolbarOption.microphone)
-            entries.append(.separator)
-            entries.append(.header("Camera"))
-            entries += deviceEntries(isOn: cameraOn, devices: cameras, stored: cameraDevice,
-                                     systemDefault: defaultCamera, option: CaptureToolbarOption.camera)
-        }
 
         entries.append(.separator)
         entries.append(.header("Options"))
@@ -212,9 +208,34 @@ struct CaptureToolbarOptions: Equatable {
         entries.append(.item("Show Mouse Pointer", checked: showPointer, option: .showPointer(!showPointer)))
         guard isRecording else { return entries }
         entries.append(.item("Show Mouse Clicks", checked: showClicks, option: .showClicks(!showClicks)))
-        entries.append(.item("Record System Audio", checked: systemAudio, option: .systemAudio(!systemAudio)))
         entries.append(.submenu("Frame Rate", enabled: true, entries: frameRateEntries))
-        entries.append(.submenu("Camera Bubble", enabled: cameraOn && !cameras.isEmpty, entries: bubbleEntries))
+        return entries
+    }
+
+    /// The microphone toggle's menu: None, then each connected microphone.
+    var microphoneEntries: [CaptureToolbarMenuEntry] {
+        [.header("Microphone")]
+            + deviceEntries(isOn: microphoneOn, devices: microphones, stored: microphoneDevice,
+                            systemDefault: defaultMicrophone, option: CaptureToolbarOption.microphone)
+    }
+
+    /// The camera toggle's menu: None, then each connected camera, then the bubble's sizes. The corners
+    /// the bubble can move to follow while it's showing.
+    var cameraEntries: [CaptureToolbarMenuEntry] {
+        var entries: [CaptureToolbarMenuEntry] = [.header("Camera")]
+        entries += deviceEntries(isOn: cameraOn, devices: cameras, stored: cameraDevice,
+                                 systemDefault: defaultCamera, option: CaptureToolbarOption.camera)
+        entries.append(.separator)
+        entries.append(.header("Size"))
+        for size in CameraBubbleSize.allCases {
+            entries.append(.item(size.displayName, checked: size == cameraSize, option: .cameraSize(size)))
+        }
+        guard cameraOn, !cameras.isEmpty else { return entries }
+        entries.append(.separator)
+        entries.append(.header("Position"))
+        for corner in CameraBubbleCorner.allCases {
+            entries.append(.item(corner.displayName, checked: false, option: .cameraPosition(corner)))
+        }
         return entries
     }
 
@@ -236,30 +257,16 @@ struct CaptureToolbarOptions: Equatable {
             .item(CaptureToolbarFrameRates.title(rate), checked: rate == checkedRate, option: .frameRate(rate))
         }
     }
-
-    /// The bubble's sizes, then the corners it can move to.
-    private var bubbleEntries: [CaptureToolbarMenuEntry] {
-        var entries: [CaptureToolbarMenuEntry] = [.header("Size")]
-        for size in CameraBubbleSize.allCases {
-            entries.append(.item(size.displayName, checked: size == cameraSize, option: .cameraSize(size)))
-        }
-        entries.append(.separator)
-        entries.append(.header("Position"))
-        for corner in CameraBubbleCorner.allCases {
-            entries.append(.item(corner.displayName, checked: false, option: .cameraPosition(corner)))
-        }
-        return entries
-    }
 }
 
 // MARK: - Menu
 
-/// Builds the Options menu as a standard `NSMenu`: section headers, checkmarks and submenus.
+/// Builds a toolbar menu as a standard `NSMenu`: section headers, checkmarks and submenus.
 @MainActor
 enum CaptureToolbarOptionsMenu {
-    static func make(_ entries: [CaptureToolbarMenuEntry],
+    static func make(_ entries: [CaptureToolbarMenuEntry], title: String = CaptureToolbarMenuKind.options.title,
                      handler: @escaping @MainActor (CaptureToolbarOption) -> Void) -> NSMenu {
-        let menu = NSMenu(title: "Options")
+        let menu = NSMenu(title: title)
         fill(menu, with: entries, handler: handler)
         return menu
     }

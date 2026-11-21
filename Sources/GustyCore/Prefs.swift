@@ -31,7 +31,7 @@ public enum CameraBubbleSize: String, CaseIterable, Codable, Sendable, Identifia
     }
 }
 
-/// A corner of the recorded area for the camera bubble (Options › Camera › Position).
+/// A corner of the recorded area for the camera bubble (the capture toolbar's Camera menu › Position).
 public enum CameraBubbleCorner: String, CaseIterable, Sendable {
     case bottomLeft
     case bottomRight
