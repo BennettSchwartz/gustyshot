@@ -216,7 +216,11 @@ struct CaptureSettingsView: View {
             Toggle("Show pointer", isOn: $showCursor)
             Toggle("Hide desktop icons", isOn: $hideDesktopIcons)
             Toggle("Show magnifier while selecting", isOn: $showMagnifier)
-            Toggle("Save Retina captures at 1x", isOn: $downscaleRetina)
+            Picker("Resolution", selection: $downscaleRetina) {
+                Text("Full").tag(false)
+                Text("1x").tag(true)
+            }
+            .pickerStyle(.segmented)
             Picker("Self-timer", selection: $selfTimerSeconds) {
                 ForEach(SettingsFormat.options(SettingsFormat.selfTimerChoices, including: selfTimerSeconds), id: \.self) { seconds in
                     Text(SettingsFormat.seconds(Double(seconds))).tag(seconds)

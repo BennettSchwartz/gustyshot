@@ -60,7 +60,7 @@ GustyShot (executable)  menu bar item, capture flows; the only target that impor
 | Area | Types |
 |---|---|
 | Models | `Capture`, `CaptureKind`, `RecordingResult`, `GustyError` |
-| Preferences | `Prefs` (typed accessors; `Prefs.Key` for `@AppStorage`), `QuickAccessSide`, `CameraBubbleSize`, `CameraBubbleCorner`, `KeyCombo`, `HotkeyAction` (each action's title and symbol, plus its `defaultCombo`) |
+| Preferences | `Prefs` (typed accessors; `Prefs.Key` for `@AppStorage`), `QuickAccessSide`, `CameraBubbleSize`, `CameraBubbleCorner`, `RecordingResolution` (a recording's size cap), `KeyCombo`, `HotkeyAction` (each action's title and symbol, plus its `defaultCombo`) |
 | Files & images | `ImageFormat`, `ImageEncoder`, `ImageOps`, `FileNamer` (name templates), `SaveLocation` (default folder, security-scoped custom folder) |
 | Export | `CaptureExporter` (save, overwrite, temporary files, clipboard, recordings), `ClipboardImage` (encode off the main actor, write on it) |
 | History | `HistoryStore` (`@MainActor`, `ObservableObject`), `HistoryItem` |
@@ -117,7 +117,12 @@ only. Other Location… hides the overlay and picks a folder with `NSOpenPanel`.
 devices with `AVCaptureDevice.DiscoverySession`, which needs no permission and opens no device.
 Picking None turns `Prefs.recordMicrophone` or `Prefs.recordCamera` off, and picking a device
 stores it and turns the setting on. Options › Frame Rate offers the rates that the recorded
-screen's `NSScreen.maximumFramesPerSecond` allows, and always every rate up to 60 fps. The toolbar
+screen's `NSScreen.maximumFramesPerSecond` allows, and always every rate up to 60 fps. Its
+Custom… item asks for any rate from 1 up to the screen's rate (at least 60) and stores it in
+`Prefs.recordFPS`, which accepts any rate in `Prefs.recordFPSRange`. Options › Resolution writes
+`Prefs.downscaleRetina` in the screenshot modes and `Prefs.recordResolution` in the record modes.
+Other Location… and Custom… both run through the session's `runModal`, which hides the overlay
+first. The toolbar
 never opens a device:
 the camera bubble shows a placeholder while you choose, and the camera starts only once a
 recording takes the bubble over (step 7 of the capture flow).
@@ -202,7 +207,9 @@ denied, the bubble shows a crossed-out camera while you choose. A recording hide
 building the capture filter and shows a short toast.
 
 A recording runs at `min(Prefs.recordFPS, NSScreen.maximumFramesPerSecond)` of the recorded
-screen. A screen that reports no rate counts as 60 Hz. `RecordingLayout.format` picks the codec:
+screen. A screen that reports no rate counts as 60 Hz. `Prefs.recordResolution` caps the video's
+shorter side (`RecordingLayout.cappedScale`) and never upscales. `RecordingLayout.format` then
+picks the codec for the capped size:
 H.264 at 60 fps or less when the frame fits 4096×2304, and HEVC otherwise. HEVC goes up to 8192
 pixels per side and about 1.07 billion pixels per second, and the recorder scales the frame down to
 fit. Without an HEVC encoder, H.264 records at up to 60 fps, scaled to its limits. The microphone is

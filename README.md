@@ -35,8 +35,9 @@
   permission.
 - **Screen recording** of a region or a whole screen to MP4, with microphone and system audio if you
   want them. Recordings run at up to 240 fps, as fast as your display refreshes (120 fps on a
-  ProMotion display). GustyShot uses HEVC for recordings above 60 fps or larger than 4096 × 2304,
-  and H.264 for the rest. Export any recording as an animated GIF from its thumbnail.
+  ProMotion display). You can also type a custom rate. Record at full resolution or cap the video
+  at 2160p, 1440p, 1080p or 720p. GustyShot uses HEVC for recordings above 60 fps or larger than
+  4096 × 2304, and H.264 for the rest. Export any recording as an animated GIF from its thumbnail.
 - **Capture toolbar.** Capture & Record Options (<kbd>⇧⌘5</kbd> with the standard keys) works
   like the toolbar macOS shows for that shortcut. Its five modes come in the same order: Capture
   Full Screen, Capture Window, Capture Area, Record Full Screen and Record Area. In the screen and
@@ -45,9 +46,9 @@
   the bar: turn the microphone or the camera on, and pick the device from the chevron beside it.
   System audio has its own toggle. The Options menu follows macOS. Save to picks where captures go,
   and Timer sets a countdown. Options holds the floating thumbnail and Remember Last Selection, and
-  shows or hides the mouse pointer. The record modes add mouse clicks and a Frame Rate menu that
-  goes up to the display's refresh rate. Drag the toolbar to move it. It opens in the mode you used
-  last, and
+  shows or hides the mouse pointer. Its Resolution menu sets the size of each capture. The record
+  modes add mouse clicks and a Frame Rate menu that goes up to the display's refresh rate, with a
+  custom rate too. Drag the toolbar to move it. It opens in the mode you used last, and
   <kbd>⌃⌘⎋</kbd> stops a recording. The Hide desktop icons toggle in Settings › Capture covers
   recordings as well as screenshots.
 - **Camera bubble.** Turn the camera on in the capture toolbar, and a round, mirrored

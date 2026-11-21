@@ -48,6 +48,37 @@ public enum CameraBubbleCorner: String, CaseIterable, Sendable {
     }
 }
 
+/// The largest video a recording makes: its shorter side at most this many pixels. A recording
+/// never comes out larger than the screen shows it.
+public enum RecordingResolution: String, CaseIterable, Sendable {
+    case full
+    case p2160
+    case p1440
+    case p1080
+    case p720
+
+    public var displayName: String {
+        switch self {
+        case .full: "Full"
+        case .p2160: "2160p"
+        case .p1440: "1440p"
+        case .p1080: "1080p"
+        case .p720: "720p"
+        }
+    }
+
+    /// The most pixels on the video's shorter side, or nil for the screen's full resolution.
+    public var maxShortSide: Int? {
+        switch self {
+        case .full: nil
+        case .p2160: 2160
+        case .p1440: 1440
+        case .p1080: 1080
+        case .p720: 720
+        }
+    }
+}
+
 public extension Notification.Name {
     /// Posted (on the main thread) after any global shortcut binding changes.
     static let gustyHotkeysDidChange = Notification.Name("GustyHotkeysDidChange")
@@ -83,6 +114,7 @@ public enum Prefs {
         public static let selfTimerSeconds = "selfTimerSeconds"
 
         public static let recordFPS = "recordFPS"
+        public static let recordResolution = "recordResolution"
         public static let recordShowCursor = "recordShowCursor"
         public static let recordShowClicks = "recordShowClicks"
         public static let recordMicrophone = "recordMicrophone"
@@ -123,6 +155,7 @@ public enum Prefs {
             Key.downscaleRetina: false,
             Key.selfTimerSeconds: 5,
             Key.recordFPS: 60,
+            Key.recordResolution: RecordingResolution.full.rawValue,
             Key.recordShowCursor: true,
             Key.recordShowClicks: true,
             Key.recordMicrophone: false,
@@ -236,13 +269,23 @@ public enum Prefs {
     /// (`NSScreen.maximumFramesPerSecond`), so the recorder clamps to that at start.
     public static let recordFPSChoices = [24, 30, 60, 90, 120, 144, 165, 240]
 
-    /// The requested recording frame rate (see `recordFPSChoices`).
+    /// Every frame rate a recording can ask for: the choices, or a custom rate in between.
+    public static let recordFPSRange = 1...240
+
+    /// The requested recording frame rate: one of `recordFPSChoices` or a custom rate in
+    /// `recordFPSRange`.
     public static var recordFPS: Int {
         get {
             let value = d.integer(forKey: Key.recordFPS)
-            return recordFPSChoices.contains(value) ? value : 60
+            return recordFPSRange.contains(value) ? value : 60
         }
         set { d.set(newValue, forKey: Key.recordFPS) }
+    }
+
+    /// The largest video a recording makes.
+    public static var recordResolution: RecordingResolution {
+        get { RecordingResolution(rawValue: d.string(forKey: Key.recordResolution) ?? "") ?? .full }
+        set { d.set(newValue.rawValue, forKey: Key.recordResolution) }
     }
 
     public static var recordShowCursor: Bool {

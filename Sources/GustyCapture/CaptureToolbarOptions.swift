@@ -23,6 +23,33 @@ enum CaptureToolbarFrameRates {
     }
 
     static func title(_ fps: Int) -> String { "\(fps) fps" }
+
+    /// A stored rate that isn't one of the choices and that a screen refreshing up to
+    /// `screenMaximum` times a second can record, which the Custom item shows. Above that, the
+    /// recording runs at the screen's rate, so the menu checks the rate it falls back to instead.
+    static func isCustom(_ stored: Int, screenMaximum: Int, choices: [Int] = Prefs.recordFPSChoices) -> Bool {
+        !choices.contains(stored) && customRange(screenMaximum: screenMaximum).contains(stored)
+    }
+
+    /// The rates a custom rate can be on a screen that refreshes up to `screenMaximum` times a
+    /// second: from 1 up to the screen's rate (at least 60, which every screen is offered).
+    static func customRange(screenMaximum: Int) -> ClosedRange<Int> {
+        let range = Prefs.recordFPSRange
+        let top = min(max(screenMaximum, alwaysOffered.max() ?? 60), range.upperBound)
+        return range.lowerBound...top
+    }
+
+    /// The rate typed into the Custom Frame Rate field, kept in `range`, or nil when it isn't a
+    /// number. "48", " 48 fps", "47.6" and "47,6" all read as rates.
+    static func parseCustom(_ text: String, range: ClosedRange<Int>) -> Int? {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed.hasSuffix("fps") { trimmed = String(trimmed.dropLast(3)).trimmingCharacters(in: .whitespaces) }
+        trimmed = trimmed.replacingOccurrences(of: ",", with: ".")
+        guard let value = Double(trimmed), value.isFinite else { return nil }
+        // Clamped before it becomes an Int, which can't hold a number as large as the field can.
+        let clamped = min(max(value.rounded(), Double(range.lowerBound)), Double(range.upperBound))
+        return Int(clamped)
+    }
 }
 
 // MARK: - Devices
@@ -107,6 +134,11 @@ enum CaptureToolbarOption: Equatable {
     /// Moves the camera bubble to a corner (an action, so never checked).
     case cameraPosition(CameraBubbleCorner)
     case frameRate(Int)
+    /// Asks for a frame rate that isn't one of the choices.
+    case customFrameRate
+    case recordResolution(RecordingResolution)
+    /// Screenshots at 1x (true) or at the screen's full resolution.
+    case screenshotsAt1x(Bool)
     case showThumbnail(Bool)
     case rememberSelection(Bool)
     case showPointer(Bool)
@@ -142,6 +174,8 @@ struct CaptureToolbarOptions: Equatable {
     var frameRate: Int
     /// `NSScreen.maximumFramesPerSecond` of the screen a recording would cover.
     var screenMaximumFPS: Int
+    var recordResolution: RecordingResolution
+    var screenshotsAt1x: Bool
     var showThumbnail: Bool
     var rememberSelection: Bool
     /// Screenshots or recordings show the pointer, whichever the mode makes.
@@ -168,6 +202,8 @@ struct CaptureToolbarOptions: Equatable {
             cameraSize: Prefs.recordCameraSize,
             frameRate: Prefs.recordFPS,
             screenMaximumFPS: screenMaximumFPS,
+            recordResolution: Prefs.recordResolution,
+            screenshotsAt1x: Prefs.downscaleRetina,
             showThumbnail: Prefs.afterCaptureShowQuickAccess,
             rememberSelection: rememberSelection,
             showPointer: isRecording ? Prefs.recordShowCursor : Prefs.showCursorInScreenshots,
@@ -185,8 +221,8 @@ struct CaptureToolbarOptions: Equatable {
     }
 
     /// The Options menu: Save to, Timer and Options, the sections of the Mac's own screenshot toolbar.
-    /// The record modes add Show Mouse Clicks and the frame rate to Options. Checkmarks mark the
-    /// current choices.
+    /// Options ends with the resolution, and the record modes add Show Mouse Clicks and the frame
+    /// rate before it. Checkmarks mark the current choices.
     var menuEntries: [CaptureToolbarMenuEntry] {
         var entries: [CaptureToolbarMenuEntry] = [.header("Save to")]
         entries.append(.item(saveFolderName, checked: saves, option: .saveToFolder))
@@ -206,9 +242,13 @@ struct CaptureToolbarOptions: Equatable {
         entries.append(.item("Remember Last Selection", checked: rememberSelection,
                              option: .rememberSelection(!rememberSelection)))
         entries.append(.item("Show Mouse Pointer", checked: showPointer, option: .showPointer(!showPointer)))
-        guard isRecording else { return entries }
+        guard isRecording else {
+            entries.append(.submenu("Resolution", enabled: true, entries: screenshotResolutionEntries))
+            return entries
+        }
         entries.append(.item("Show Mouse Clicks", checked: showClicks, option: .showClicks(!showClicks)))
         entries.append(.submenu("Frame Rate", enabled: true, entries: frameRateEntries))
+        entries.append(.submenu("Resolution", enabled: true, entries: recordResolutionEntries))
         return entries
     }
 
@@ -250,12 +290,32 @@ struct CaptureToolbarOptions: Equatable {
         return entries
     }
 
+    /// The rates the screen can show, then Custom, which names a custom rate while one is set.
     private var frameRateEntries: [CaptureToolbarMenuEntry] {
         let rates = CaptureToolbarFrameRates.available(screenMaximum: screenMaximumFPS)
-        let checkedRate = CaptureToolbarFrameRates.checked(stored: frameRate, available: rates)
-        return rates.map { rate in
+        let isCustom = CaptureToolbarFrameRates.isCustom(frameRate, screenMaximum: screenMaximumFPS)
+        let checkedRate = isCustom ? nil : CaptureToolbarFrameRates.checked(stored: frameRate, available: rates)
+        var entries: [CaptureToolbarMenuEntry] = rates.map { rate in
             .item(CaptureToolbarFrameRates.title(rate), checked: rate == checkedRate, option: .frameRate(rate))
         }
+        entries.append(.separator)
+        let custom = isCustom ? "Custom (\(CaptureToolbarFrameRates.title(frameRate)))…" : "Custom…"
+        entries.append(.item(custom, checked: isCustom, option: .customFrameRate))
+        return entries
+    }
+
+    private var recordResolutionEntries: [CaptureToolbarMenuEntry] {
+        RecordingResolution.allCases.map { resolution in
+            .item(resolution.displayName, checked: resolution == recordResolution,
+                  option: .recordResolution(resolution))
+        }
+    }
+
+    private var screenshotResolutionEntries: [CaptureToolbarMenuEntry] {
+        [
+            .item("Full", checked: !screenshotsAt1x, option: .screenshotsAt1x(false)),
+            .item("1x", checked: screenshotsAt1x, option: .screenshotsAt1x(true)),
+        ]
     }
 }
 

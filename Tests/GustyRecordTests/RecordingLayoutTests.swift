@@ -196,6 +196,83 @@ struct RecordingFormatTests {
         }
     }
 
+    // MARK: Resolution
+
+    private func capped(_ points: CGSize, to resolution: RecordingResolution, fps: Int = 60, display: Int = 60,
+                        scale: CGFloat = 2, hevc: Bool = true) -> RecordingFormat {
+        RecordingLayout.format(pointSize: points, scale: scale, requestedFPS: fps, displayMaximumFPS: display,
+                               hevcAvailable: hevc, maxShortSide: resolution.maxShortSide)
+    }
+
+    @Test func resolutionCapsTheShorterSide() {
+        // A 5K display at 1080p: 1920 × 1080, small enough for H.264.
+        #expect(capped(fiveK, to: .p1080) == RecordingFormat(codec: .h264, fps: 60, width: 1920, height: 1080))
+        #expect(capped(fiveK, to: .p1440) == RecordingFormat(codec: .h264, fps: 60, width: 2560, height: 1440))
+        #expect(capped(fiveK, to: .p720) == RecordingFormat(codec: .h264, fps: 60, width: 1280, height: 720))
+        // 3840 × 2160 at 60 fps fits H.264 too.
+        #expect(capped(fiveK, to: .p2160) == RecordingFormat(codec: .h264, fps: 60, width: 3840, height: 2160))
+        // Full keeps the screen's pixels.
+        #expect(capped(fiveK, to: .full) == format(fiveK, fps: 60, display: 60))
+    }
+
+    @Test func aTallAreaCapsItsWidth() {
+        let tall = capped(CGSize(width: 800, height: 1600), to: .p1080)
+        #expect(tall.width == 1080)
+        #expect(tall.height == 2160)
+    }
+
+    @Test func resolutionNeverUpscales() {
+        let small = CGSize(width: 400, height: 300)
+        for resolution in RecordingResolution.allCases {
+            #expect(capped(small, to: resolution) == format(small, fps: 60, display: 60), "\(resolution)")
+        }
+        // A 1x screen already under the cap.
+        let standard = capped(CGSize(width: 1920, height: 1080), to: .p1440, scale: 1)
+        #expect(standard.width == 1920 && standard.height == 1080)
+    }
+
+    @Test func resolutionMakesRoomForHighFrameRates() {
+        // A 5K area at 120 fps is too many pixels for HEVC to keep up with; at 1440p it isn't.
+        let full = capped(fiveK, to: .full, fps: 120, display: 120)
+        #expect(full.width < 5120)
+        let capped1440 = capped(fiveK, to: .p1440, fps: 120, display: 120)
+        #expect(capped1440 == RecordingFormat(codec: .hevc, fps: 120, width: 2560, height: 1440))
+    }
+
+    @Test func cappedScale() {
+        #expect(RecordingLayout.cappedScale(pointSize: fiveK, scale: 2, maxShortSide: nil) == 2)
+        #expect(RecordingLayout.cappedScale(pointSize: fiveK, scale: 2, maxShortSide: 1440) == 1)
+        #expect(RecordingLayout.cappedScale(pointSize: fiveK, scale: 2, maxShortSide: 5000) == 2)
+        #expect(RecordingLayout.cappedScale(pointSize: fiveK, scale: 0, maxShortSide: nil) == 1)
+        #expect(RecordingLayout.cappedScale(pointSize: fiveK, scale: 2, maxShortSide: 0) == 2)
+    }
+
+    @Test func everyResolutionAndCustomRateStaysWithinItsCodec() {
+        let regions = [laptop, fiveK, CGSize(width: 1080, height: 1920), CGSize(width: 4000, height: 300)]
+        for region in regions {
+            for resolution in RecordingResolution.allCases {
+                for fps in [1, 47, 75, 200] {
+                    for hevc in [true, false] {
+                        let result = capped(region, to: resolution, fps: fps, display: 240, hevc: hevc)
+                        let label = "\(region) \(resolution) \(fps) fps, HEVC \(hevc)"
+                        #expect(result.codec.limits.allows(width: result.width, height: result.height, fps: result.fps), "\(label)")
+                        #expect(result.width % 2 == 0 && result.height % 2 == 0, "\(label)")
+                        if let cap = resolution.maxShortSide {
+                            #expect(min(result.width, result.height) <= cap, "\(label)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func resolutionNamesAndCaps() {
+        #expect(RecordingResolution.allCases.map(\.displayName) == ["Full", "2160p", "1440p", "1080p", "720p"])
+        #expect(RecordingResolution.allCases.map(\.maxShortSide) == [nil, 2160, 1440, 1080, 720])
+        #expect(Prefs.recordFPSRange == 1...240)
+        #expect(Prefs.recordFPSChoices.allSatisfy(Prefs.recordFPSRange.contains))
+    }
+
     @Test func highFrameRatesGetADeeperQueue() {
         #expect(RecordingLayout.queueDepth(fps: 30) == 6)
         #expect(RecordingLayout.queueDepth(fps: 60) == 6)

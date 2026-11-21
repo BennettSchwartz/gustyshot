@@ -71,8 +71,14 @@ screen. It behaves like the toolbar macOS shows for ⇧⌘5, and it follows the 
   - The Options sections follow macOS. Save to lists the save folder and Clipboard, and Other
     Location… picks another folder. Timer offers 5 Seconds and 10 Seconds, and None turns it off.
   - The Options section holds Show Floating Thumbnail and Remember Last Selection, then Show
-    Mouse Pointer. The record modes add Show Mouse Clicks and the Frame Rate ▸ submenu, which
-    lists the rates the recorded screen can show, and always every rate up to 60 fps.
+    Mouse Pointer. The Resolution ▸ submenu ends it. The record modes add Show Mouse Clicks and
+    the Frame Rate ▸ submenu before Resolution.
+  - Frame Rate lists the rates the recorded screen can show, and always every rate up to 60 fps.
+    Custom… follows a separator and opens an alert with a number field. Text that isn't a number
+    beeps and the alert asks again. Once you set a custom rate the screen can record, the item
+    reads Custom (48 fps)… and carries the checkmark.
+  - Resolution offers Full and 1x for screenshots, the same setting as Settings › Capture. For
+    recordings it offers Full, 2160p, 1440p, 1080p and 720p.
 - The primary button is `.glassProminent` and reads Capture or Record.
 - The controls use the extra-large control size, and the mode buttons and input toggles measure
   44 × 34 pt, so the bar reads at a glance.
@@ -161,11 +167,12 @@ or animates just for decoration.
   - A tooltip names its control and adds the shortcut if there is one, such as "Arrow (A)" or
     "Copy (⌘C)". A button that shows its title needs no tooltip. Icon-only buttons still get an
     `.accessibilityLabel` and a `.help` tooltip.
-  - Don't reassure about privacy in passing. The Privacy pane and the welcome screen's permission
-    step each keep one plain statement.
+  - Don't reassure about privacy in passing. The Privacy pane shows status rows and no prose. The
+    welcome screen's permission step keeps one plain statement.
   - UI strings use no em dashes.
 - **Alerts.**
-  - Use alerts only for consequential decisions, such as unsaved changes or clearing history.
+  - Use alerts only for consequential decisions, such as unsaved changes or clearing history, or
+    to ask for one value a menu can't list, such as a custom frame rate.
     Never alert for success. Use a `Toast` instead.
   - Use `NSAlert` with a specific title and informative text. Each button names its action with a
     verb, and a destructive button sets `hasDestructiveAction`.

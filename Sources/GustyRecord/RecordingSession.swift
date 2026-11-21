@@ -74,7 +74,8 @@ final class RecordingSession {
             scale: screen.backingScaleFactor,
             requestedFPS: Prefs.recordFPS,
             displayMaximumFPS: screen.maximumFramesPerSecond,
-            hevcAvailable: Self.canRecordHEVC()
+            hevcAvailable: Self.canRecordHEVC(),
+            maxShortSide: Prefs.recordResolution.maxShortSide
         )
         self.format = format
         self.pixelSize = CGSize(width: format.width, height: format.height)

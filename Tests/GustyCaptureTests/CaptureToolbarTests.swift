@@ -665,8 +665,8 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
             isRecording: isRecording, saveFolderName: "GustyShot", saves: saves, copies: copies, timer: .five,
             microphoneOn: microphoneOn, microphones: microphones, microphoneDevice: "mic", defaultMicrophone: nil,
             cameraOn: cameraOn, cameras: cameras, cameraDevice: nil, defaultCamera: "cam", cameraSize: .large,
-            frameRate: frameRate, screenMaximumFPS: screenMaximumFPS, showThumbnail: true, rememberSelection: true,
-            showPointer: false, showClicks: true
+            frameRate: frameRate, screenMaximumFPS: screenMaximumFPS, recordResolution: .p1080, screenshotsAt1x: false,
+            showThumbnail: true, rememberSelection: true, showPointer: false, showClicks: true
         )
     }
 
@@ -712,8 +712,28 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
         let entries = Self.options(isRecording: false).menuEntries
         #expect(Self.headers(entries) == ["Save to", "Timer", "Options"])
         #expect(Self.titles(Self.section("Options", in: entries)) == [
-            "Show Floating Thumbnail", "Remember Last Selection", "Show Mouse Pointer",
+            "Show Floating Thumbnail", "Remember Last Selection", "Show Mouse Pointer", "Resolution",
         ])
+    }
+
+    @Test func screenshotResolution() throws {
+        let full = try #require(Self.submenu("Resolution", in: Self.options(isRecording: false).menuEntries))
+        #expect(full.entries == [
+            .item("Full", checked: true, option: .screenshotsAt1x(false)),
+            .item("1x", checked: false, option: .screenshotsAt1x(true)),
+        ])
+        var options = Self.options(isRecording: false)
+        options.screenshotsAt1x = true
+        let oneX = try #require(Self.submenu("Resolution", in: options.menuEntries))
+        #expect(Self.checkedTitles(oneX.entries) == ["1x"])
+    }
+
+    @Test func recordingResolution() throws {
+        let resolution = try #require(Self.submenu("Resolution", in: Self.options().menuEntries))
+        #expect(resolution.enabled)
+        #expect(Self.titles(resolution.entries) == ["Full", "2160p", "1440p", "1080p", "720p"])
+        #expect(Self.checkedTitles(resolution.entries) == ["1080p"])
+        #expect(resolution.entries.contains(.item("720p", checked: false, option: .recordResolution(.p720))))
     }
 
     @Test func recordModesAddClicksAndFrameRate() {
@@ -723,7 +743,7 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
         let options = Self.section("Options", in: entries)
         #expect(Self.titles(options) == [
             "Show Floating Thumbnail", "Remember Last Selection", "Show Mouse Pointer", "Show Mouse Clicks",
-            "Frame Rate",
+            "Frame Rate", "Resolution",
         ])
         #expect(Self.checkedTitles(options) == ["Show Floating Thumbnail", "Remember Last Selection", "Show Mouse Clicks"])
     }
@@ -788,14 +808,55 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
     @Test func frameRatesForTheScreen() throws {
         let rates = try #require(Self.submenu("Frame Rate", in: Self.options(frameRate: 60, screenMaximumFPS: 120).menuEntries))
         #expect(rates.enabled)
-        #expect(Self.titles(rates.entries) == ["24 fps", "30 fps", "60 fps", "90 fps", "120 fps"])
+        #expect(Self.titles(rates.entries) == ["24 fps", "30 fps", "60 fps", "90 fps", "120 fps", "Custom…"])
         #expect(Self.checkedTitles(rates.entries) == ["60 fps"])
         #expect(rates.entries.contains(.item("120 fps", checked: false, option: .frameRate(120))))
+        #expect(rates.entries.contains(.item("Custom…", checked: false, option: .customFrameRate)))
+    }
+
+    @Test func aCustomFrameRateIsNamedAndChecked() throws {
+        let rates = try #require(Self.submenu("Frame Rate", in: Self.options(frameRate: 48, screenMaximumFPS: 120).menuEntries))
+        #expect(Self.checkedTitles(rates.entries) == ["Custom (48 fps)…"])
+        #expect(rates.entries.last == .item("Custom (48 fps)…", checked: true, option: .customFrameRate))
+    }
+
+    @Test func customFrameRateRange() {
+        #expect(CaptureToolbarFrameRates.customRange(screenMaximum: 120) == 1...120)
+        #expect(CaptureToolbarFrameRates.customRange(screenMaximum: 30) == 1...60)
+        #expect(CaptureToolbarFrameRates.customRange(screenMaximum: 500) == 1...240)
+        #expect(CaptureToolbarFrameRates.isCustom(48, screenMaximum: 120))
+        #expect(!CaptureToolbarFrameRates.isCustom(60, screenMaximum: 120))
+        // Faster than the screen: the recording falls back to the screen's rate.
+        #expect(!CaptureToolbarFrameRates.isCustom(100, screenMaximum: 60))
+    }
+
+    @Test func aCustomRateTheScreenCantShowChecksTheHighest() throws {
+        let rates = try #require(Self.submenu("Frame Rate", in: Self.options(frameRate: 100, screenMaximumFPS: 60).menuEntries))
+        #expect(Self.checkedTitles(rates.entries) == ["60 fps"])
+        #expect(rates.entries.last == .item("Custom…", checked: false, option: .customFrameRate))
+        #expect(rates.entries[rates.entries.count - 2] == .separator)
+    }
+
+    @Test func parsesATypedFrameRate() {
+        let range = 1...120
+        #expect(CaptureToolbarFrameRates.parseCustom("48", range: range) == 48)
+        #expect(CaptureToolbarFrameRates.parseCustom(" 50 fps ", range: range) == 50)
+        #expect(CaptureToolbarFrameRates.parseCustom("47.6", range: range) == 48)
+        #expect(CaptureToolbarFrameRates.parseCustom("500", range: range) == 120)
+        #expect(CaptureToolbarFrameRates.parseCustom("0", range: range) == 1)
+        #expect(CaptureToolbarFrameRates.parseCustom("29,97", range: range) == 30)
+        #expect(CaptureToolbarFrameRates.parseCustom("fast", range: range) == nil)
+        #expect(CaptureToolbarFrameRates.parseCustom("", range: range) == nil)
+        #expect(CaptureToolbarFrameRates.parseCustom("inf", range: range) == nil)
+        // Far too large for an Int: kept in range instead of overflowing.
+        #expect(CaptureToolbarFrameRates.parseCustom("99999999999999999999", range: range) == 120)
+        #expect(CaptureToolbarFrameRates.parseCustom("1e20", range: range) == 120)
+        #expect(CaptureToolbarFrameRates.parseCustom("-1e20", range: range) == 1)
     }
 
     @Test func aFrameRateTheScreenCantShowChecksTheHighest() throws {
         let rates = try #require(Self.submenu("Frame Rate", in: Self.options(frameRate: 240, screenMaximumFPS: 60).menuEntries))
-        #expect(Self.titles(rates.entries) == ["24 fps", "30 fps", "60 fps"])
+        #expect(Self.titles(rates.entries) == ["24 fps", "30 fps", "60 fps", "Custom…"])
         #expect(Self.checkedTitles(rates.entries) == ["60 fps"])
     }
 
@@ -827,6 +888,7 @@ private func window(_ id: CGWindowID, frame: CGRect, owner: String = "Notes") ->
         let options = Self.options(cameraOn: true)
         var all = CaptureToolbarMenuKind.allCases.flatMap { options.entries(for: $0) }
         all += Self.submenu("Frame Rate", in: all)?.entries ?? []
+        all += Self.submenu("Resolution", in: all)?.entries ?? []
         let text = Self.titles(all) + Self.headers(all)
         #expect(!text.isEmpty)
         #expect(text.allSatisfy { !$0.contains("\u{2014}") })

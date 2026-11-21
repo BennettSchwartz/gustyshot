@@ -2,8 +2,8 @@ import AppKit
 import GustyCore
 import SwiftUI
 
-/// Privacy: one plain statement with the sandbox and network status macOS enforces, live
-/// permission status and history controls.
+/// Privacy: the sandbox and network status macOS enforces, live permission status and history
+/// controls.
 struct PrivacySettingsView: View {
     @ObservedObject var history: HistoryStore
     @ObservedObject var screenAccess: ScreenRecordingAccessModel
@@ -31,10 +31,9 @@ struct PrivacySettingsView: View {
 
     // MARK: Status
 
-    /// One plain statement matching the network status this copy's code signature grants.
+    /// The network status this copy's code signature grants.
     private var statusSection: some View {
         Section {
-            Text(network.statement)
             LabeledContent("App Sandbox") {
                 StatusLabel(text: sandboxed ? "On" : "Off (development build)", tone: sandboxed ? .good : .attention)
             }

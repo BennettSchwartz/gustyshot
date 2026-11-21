@@ -37,14 +37,17 @@ enum RecordingLayout {
     /// How a recording of `pointSize` points on a display with `scale` pixels per point is
     /// encoded. H.264 plays everywhere, so it's used whenever it can carry the frame; HEVC takes
     /// over above 60 fps and for frames larger than H.264 allows. Without HEVC, H.264 records at
-    /// up to 60 fps, scaled down to its limits.
+    /// up to 60 fps, scaled down to its limits. `maxShortSide` (from `RecordingResolution`) caps
+    /// the video's shorter side first.
     static func format(
         pointSize: CGSize,
         scale: CGFloat,
         requestedFPS: Int,
         displayMaximumFPS: Int,
-        hevcAvailable: Bool
+        hevcAvailable: Bool,
+        maxShortSide: Int? = nil
     ) -> RecordingFormat {
+        let scale = cappedScale(pointSize: pointSize, scale: scale, maxShortSide: maxShortSide)
         var fps = effectiveFPS(requested: requestedFPS, displayMaximum: displayMaximumFPS)
         let nativeWidth = evenPixels(pixelLength(pointSize.width, scale: scale))
         let nativeHeight = evenPixels(pixelLength(pointSize.height, scale: scale))
@@ -58,6 +61,16 @@ enum RecordingLayout {
         }
         let size = videoPixelSize(pointSize: pointSize, scale: scale, limits: codec.limits, fps: fps)
         return RecordingFormat(codec: codec, fps: fps, width: size.width, height: size.height)
+    }
+
+    /// The pixels per point that give `pointSize` a shorter side of at most `maxShortSide` pixels.
+    /// Never more than `scale`, so a recording is never upscaled.
+    static func cappedScale(pointSize: CGSize, scale: CGFloat, maxShortSide: Int?) -> CGFloat {
+        let k = scale.isFinite && scale > 0 ? scale : 1
+        guard let maxShortSide, maxShortSide > 0 else { return k }
+        let shortSide = min(pixelLength(pointSize.width, scale: k), pixelLength(pointSize.height, scale: k))
+        guard shortSide > CGFloat(maxShortSide) else { return k }
+        return k * CGFloat(maxShortSide) / shortSide
     }
 
     /// How many frames ScreenCaptureKit keeps in flight: more at high frame rates, where frames

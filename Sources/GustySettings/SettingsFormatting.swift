@@ -136,15 +136,6 @@ enum NetworkStatus: Equatable, Sendable {
         guard sandboxed else { return .notSandboxed }
         return networkClient || networkServer ? .allowed : .blockedBySandbox
     }
-
-    /// The Privacy pane's one plain statement about network access for this status.
-    var statement: String {
-        switch self {
-        case .blockedBySandbox: "macOS blocks all network access for GustyShot."
-        case .notSandboxed: "This development build runs outside the App Sandbox, so macOS doesn’t block its network access."
-        case .allowed: "This copy has a network entitlement, so macOS allows network access."
-        }
-    }
 }
 
 /// An inline note under a shortcut row.

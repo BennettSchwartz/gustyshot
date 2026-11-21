@@ -85,7 +85,7 @@ enum SelfTest {
             Prefs.Key.quickAccessAutoCloseDelay, Prefs.Key.quickAccessSide, Prefs.Key.playSounds,
             Prefs.Key.includeWindowShadow, Prefs.Key.hideDesktopIcons, Prefs.Key.showCursorInScreenshots,
             Prefs.Key.showMagnifier, Prefs.Key.downscaleRetina, Prefs.Key.selfTimerSeconds,
-            Prefs.Key.recordFPS, Prefs.Key.recordShowCursor, Prefs.Key.recordShowClicks,
+            Prefs.Key.recordFPS, Prefs.Key.recordResolution, Prefs.Key.recordShowCursor, Prefs.Key.recordShowClicks,
             Prefs.Key.recordMicrophone, Prefs.Key.recordSystemAudio, Prefs.Key.historyEnabled,
             Prefs.Key.historyRetentionDays, Prefs.Key.hasCompletedOnboarding,
         ]
@@ -94,7 +94,7 @@ enum SelfTest {
         try require(registered[Prefs.Key.imageFormat] as? String == ImageFormat.png.rawValue, "default image format isn't PNG")
         try require(registered[Prefs.Key.fileNameTemplate] as? String == FileNamer.defaultTemplate, "default file-name template differs")
         try require((1...60).contains(Prefs.selfTimerSeconds), "self-timer out of range")
-        try require(Prefs.recordFPSChoices.contains(Prefs.recordFPS), "recording frame rate out of range")
+        try require(Prefs.recordFPSRange.contains(Prefs.recordFPS), "recording frame rate out of range")
         let actions = HotkeyAction.allCases.compactMap { $0.defaultCombo }
         try require(Set(actions).count == actions.count, "two default shortcuts are the same")
         return "\(expected.count) keys registered, \(actions.count) default shortcuts, all distinct"

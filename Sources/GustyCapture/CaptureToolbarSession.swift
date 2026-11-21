@@ -153,8 +153,8 @@ final class CaptureToolbarSession: OverlayEventHandler {
     private var windowClickPending = false
     /// The mouse went down on a screen in a screen mode: releasing it there captures or records it.
     private var screenClickPending = false
-    /// The Other Location panel is open (the overlay is hidden meanwhile).
-    private var choosingFolder = false
+    /// A panel or an alert is open, such as Other Location's (the overlay is hidden meanwhile).
+    private var runningModal = false
     /// The mouse went down on the toolbar: the drag and release that follow belong to it.
     private var pressOnToolbar = false
     /// The area was drawn, moved or resized during this session.
@@ -266,7 +266,7 @@ final class CaptureToolbarSession: OverlayEventHandler {
             // The user switched apps (e.g. ⌘-Tab): Return and Esc would now go to that app while the
             // overlay still covers every screen, so cancel and leave focus where they put it.
             MainActor.assumeIsolated {
-                guard let self, self.becameActive, !self.choosingFolder else { return }
+                guard let self, self.becameActive, !self.runningModal else { return }
                 self.activation.forgo()
                 self.finish(.cancelled)
             }
@@ -498,7 +498,7 @@ final class CaptureToolbarSession: OverlayEventHandler {
     /// Shows the camera preview inside what would be recorded and clear of the toolbar, or hides it
     /// outside the record modes.
     private func updateCameraPreview() {
-        guard model.cameraOn, !choosingFolder,
+        guard model.cameraOn, !runningModal,
               let area = CaptureToolbarLogic.recordingArea(mode: model.mode, selection: editor.selection,
                                                            target: target, screenFrames: frames) else {
             hideCameraPreview(force: false)
@@ -589,12 +589,16 @@ final class CaptureToolbarSession: OverlayEventHandler {
     }
 
     private func currentOptions() -> CaptureToolbarOptions {
+        CaptureToolbarOptions.current(isRecording: model.mode.isRecording, timer: memory.timer,
+                                      rememberSelection: memory.rememberSelection, screenMaximumFPS: screenMaximumFPS(),
+                                      microphones: microphones, cameras: cameras)
+    }
+
+    /// The refresh rate of the screen a recording would cover, which limits its frame rate.
+    private func screenMaximumFPS() -> Int {
         let index = CaptureToolbarLogic.frameRateScreen(mode: model.mode, selection: editor.selection, target: target,
                                                         screenFrames: frames)
-        let maximumFPS = screens.indices.contains(index) ? screens[index].maximumFramesPerSecond : 60
-        return CaptureToolbarOptions.current(isRecording: model.mode.isRecording, timer: memory.timer,
-                                             rememberSelection: memory.rememberSelection, screenMaximumFPS: maximumFPS,
-                                             microphones: microphones, cameras: cameras)
+        return screens.indices.contains(index) ? screens[index].maximumFramesPerSecond : 60
     }
 
     private func choose(_ option: CaptureToolbarOption) {
@@ -626,6 +630,15 @@ final class CaptureToolbarSession: OverlayEventHandler {
             AppRouter.shared.moveCameraBubble(corner)
         case let .frameRate(fps):
             Prefs.recordFPS = fps
+        case .customFrameRate:
+            // After the menu has closed.
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.chooseCustomFrameRate() }
+            }
+        case let .recordResolution(resolution):
+            Prefs.recordResolution = resolution
+        case let .screenshotsAt1x(isOn):
+            Prefs.downscaleRetina = isOn
         case let .showThumbnail(isOn):
             Prefs.afterCaptureShowQuickAccess = isOn
         case let .rememberSelection(isOn):
@@ -637,22 +650,17 @@ final class CaptureToolbarSession: OverlayEventHandler {
         }
     }
 
-    /// Other Location: a folder panel, with the overlay out of its way. Captures then save there.
+    /// Other Location: a folder panel. Captures then save there.
     private func chooseFolder() {
-        guard continuation != nil, !choosingFolder else { return }
-        choosingFolder = true
-        hideCameraPreview(force: false)
-        for overlay in overlays { overlay.window.orderOut(nil) }
-
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = true
-        panel.prompt = "Choose"
-        panel.directoryURL = SaveLocation.currentFolder()
-        NSApp.activate()
-        if panel.runModal() == .OK, let url = panel.url {
+        runModal {
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.allowsMultipleSelection = false
+            panel.canCreateDirectories = true
+            panel.prompt = "Choose"
+            panel.directoryURL = SaveLocation.currentFolder()
+            guard panel.runModal() == .OK, let url = panel.url else { return }
             do {
                 try SaveLocation.setCustomFolder(url)
                 Prefs.afterCaptureSave = true
@@ -661,8 +669,48 @@ final class CaptureToolbarSession: OverlayEventHandler {
                 Toast.showError(error)
             }
         }
+    }
 
-        choosingFolder = false
+    /// Frame Rate › Custom: asks for a rate the screen can show. Text that isn't a number beeps and
+    /// asks again.
+    private func chooseCustomFrameRate() {
+        let range = CaptureToolbarFrameRates.customRange(screenMaximum: screenMaximumFPS())
+        runModal {
+            var text = String(min(max(Prefs.recordFPS, range.lowerBound), range.upperBound))
+            while true {
+                let field = NSTextField(string: text)
+                field.frame = NSRect(x: 0, y: 0, width: 160, height: 24)
+                field.placeholderString = "fps"
+                field.setAccessibilityLabel("Frames per second")
+                let alert = NSAlert()
+                alert.messageText = "Custom Frame Rate"
+                alert.informativeText = "\(range.lowerBound) to \(CaptureToolbarFrameRates.title(range.upperBound))"
+                alert.accessoryView = field
+                alert.addButton(withTitle: "Set")
+                alert.addButton(withTitle: "Cancel")
+                alert.window.initialFirstResponder = field
+                guard alert.runModal() == .alertFirstButtonReturn else { return }
+                if let fps = CaptureToolbarFrameRates.parseCustom(field.stringValue, range: range) {
+                    Prefs.recordFPS = fps
+                    return
+                }
+                NSSound.beep()
+                announceForAccessibility("Enter a number from \(range.lowerBound) to \(range.upperBound)")
+                text = field.stringValue
+            }
+        }
+    }
+
+    /// Runs a panel or an alert with the overlay out of its way, then brings the overlay back.
+    private func runModal(_ body: () -> Void) {
+        guard continuation != nil, !runningModal else { return }
+        runningModal = true
+        hideCameraPreview(force: false)
+        for overlay in overlays { overlay.window.orderOut(nil) }
+        NSApp.activate()
+        body()
+
+        runningModal = false
         guard continuation != nil else { return }
         for (i, overlay) in overlays.enumerated() where i != target {
             overlay.window.orderFrontRegardless()
