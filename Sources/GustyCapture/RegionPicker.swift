@@ -136,21 +136,37 @@ final class RegionOverlayView: OverlayView {
     override func resetCursorRects() {}
 }
 
-// MARK: - Session
+// MARK: - Selection editing
 
-/// Runs the live, adjustable region picker used before recording (and anything else that needs a
-/// rectangle rather than pixels).
+/// The adjustable selection of the live pickers (the region picker and the capture toolbar's area
+/// modes). Drag outside it to draw a new one (Shift: square, Option: from the centre, hold Space to
+/// move it while drawing), drag inside it to move it, drag a handle to resize it; arrow keys nudge it
+/// and Option-arrows resize it. A click without a drag never changes it.
+///
+/// Points are AppKit global coordinates. The owner forwards input and redraws from `displayed()`.
 @MainActor
-final class RegionPickerSession: OverlayEventHandler {
-    typealias Result = (rect: CGRect, screen: NSScreen)
+final class SelectionEditor {
+    typealias Selection = (rect: CGRect, screenIndex: Int)
 
-    private enum Interaction {
+    enum Interaction {
         case idle
         /// Button down, not yet dragged past the click threshold.
         case pending(origin: CGPoint, screenIndex: Int)
         case drawing(anchor: CGPoint, current: CGPoint, screenIndex: Int)
         case moving(start: CGPoint, rect: CGRect)
         case resizing(SelectionMath.Handle, rect: CGRect)
+    }
+
+    /// What releasing the mouse button did.
+    enum Release: Equatable {
+        /// Nothing was in progress, or the rectangle drawn was too small to keep.
+        case nothing
+        /// Pressed and released without dragging. The selection is unchanged.
+        case click(screenIndex: Int)
+        /// A new selection was drawn.
+        case drew
+        /// The selection was moved or resized.
+        case adjusted
     }
 
     /// Hold-Space move of a selection while it is being drawn (values from when Space went down).
@@ -161,13 +177,210 @@ final class RegionPickerSession: OverlayEventHandler {
         let rect: CGRect
     }
 
+    /// Frames of the screens a selection can be on, indexed like the overlays.
+    let frames: [CGRect]
+    private(set) var selection: Selection?
+    private(set) var interaction: Interaction = .idle
+    private var drawMove: DrawMove?
+    /// Modifier keys of the latest event (Shift draws a square, Option draws from the centre).
+    var modifiers: NSEvent.ModifierFlags = []
+    /// The pointer as of the latest event.
+    var pointer: CGPoint
+
+    init(frames: [CGRect], pointer: CGPoint) {
+        self.frames = frames
+        self.pointer = pointer
+    }
+
+    var isIdle: Bool {
+        if case .idle = interaction { return true }
+        return false
+    }
+
+    var isDrawing: Bool {
+        if case .drawing = interaction { return true }
+        return false
+    }
+
+    var isResizing: Bool {
+        if case .resizing = interaction { return true }
+        return false
+    }
+
+    func select(_ rect: CGRect, screenIndex: Int) {
+        guard frames.indices.contains(screenIndex) else { return }
+        selection = (rect, screenIndex)
+    }
+
+    func screenIndex(for p: CGPoint) -> Int {
+        frames.firstIndex { NSMouseInRect(p, $0, false) } ?? 0
+    }
+
+    private func drawingRect(anchor: CGPoint, current: CGPoint, screenIndex: Int) -> CGRect {
+        SelectionMath.selectionRect(anchor: anchor, current: current,
+                                    square: modifiers.contains(.shift), fromCenter: modifiers.contains(.option),
+                                    bounds: frames[screenIndex])
+    }
+
+    /// The selection as currently displayed, including a rectangle being drawn.
+    func displayed() -> (rect: CGRect, screenIndex: Int, isDrawing: Bool)? {
+        if case let .drawing(anchor, current, index) = interaction {
+            return (drawingRect(anchor: anchor, current: current, screenIndex: index), index, true)
+        }
+        return selection.map { ($0.rect, $0.screenIndex, false) }
+    }
+
+    // MARK: Mouse
+
+    func mouseDown(at point: CGPoint, screenIndex: Int) {
+        pointer = point
+        drawMove = nil
+        if let selection, selection.screenIndex == screenIndex,
+           let hit = SelectionMath.hitTest(point, rect: selection.rect) {
+            switch hit {
+            case .inside:
+                interaction = .moving(start: point, rect: selection.rect)
+            case .handle(let handle):
+                interaction = .resizing(handle, rect: selection.rect)
+            }
+            return
+        }
+        interaction = .pending(origin: point, screenIndex: screenIndex)
+    }
+
+    func drag(to point: CGPoint) {
+        pointer = point
+        switch interaction {
+        case .idle:
+            return
+        case let .pending(origin, index):
+            guard SelectionMath.exceedsClickThreshold(from: origin, to: point) else { return }
+            interaction = .drawing(anchor: origin, current: point, screenIndex: index)
+        case let .drawing(anchor, _, index):
+            if let move = drawMove {
+                let delta = CGPoint(x: point.x - move.pointer.x, y: point.y - move.pointer.y)
+                let moved = SelectionMath.movedDrag(anchor: move.anchor, current: move.current, rect: move.rect,
+                                                    by: delta, within: frames[index])
+                interaction = .drawing(anchor: moved.anchor, current: moved.current, screenIndex: index)
+            } else {
+                interaction = .drawing(anchor: anchor, current: point, screenIndex: index)
+            }
+        case let .moving(start, rect):
+            guard let current = selection else { return }
+            let delta = CGPoint(x: point.x - start.x, y: point.y - start.y)
+            selection = (SelectionMath.translate(rect, by: delta, within: frames[current.screenIndex]), current.screenIndex)
+        case let .resizing(handle, rect):
+            guard let current = selection else { return }
+            selection = (SelectionMath.resize(rect, handle: handle, to: point, bounds: frames[current.screenIndex]),
+                         current.screenIndex)
+        }
+    }
+
+    func mouseUp(at point: CGPoint) -> Release {
+        drag(to: point)
+        let finished = interaction
+        interaction = .idle
+        drawMove = nil
+        switch finished {
+        case .idle:
+            return .nothing
+        case let .pending(_, index):
+            return .click(screenIndex: index)
+        case let .drawing(anchor, current, index):
+            let rect = drawingRect(anchor: anchor, current: current, screenIndex: index)
+            guard SelectionMath.isCapturable(rect) else { return .nothing }
+            selection = (rect, index)
+            return .drew
+        case .moving, .resizing:
+            return .adjusted
+        }
+    }
+
+    // MARK: Keyboard
+
+    /// Space went down: while drawing, the rectangle follows the pointer until Space goes up.
+    func beginDrawMove() {
+        guard drawMove == nil, case let .drawing(anchor, current, index) = interaction else { return }
+        drawMove = DrawMove(pointer: pointer, anchor: anchor, current: current,
+                            rect: drawingRect(anchor: anchor, current: current, screenIndex: index))
+    }
+
+    func endDrawMove() {
+        drawMove = nil
+    }
+
+    /// Arrow keys: move the selection by `step` points (`resize`: grow or shrink it instead). While
+    /// drawing, or with no selection, they move the pointer instead. Returns true when the selection
+    /// itself changed.
+    @discardableResult
+    func nudge(_ direction: CGPoint, step: CGFloat, resize: Bool) -> Bool {
+        if let selection, isIdle {
+            let bounds = frames[selection.screenIndex]
+            let rect = resize
+                ? SelectionMath.resizeBy(selection.rect, dw: direction.x * step, dh: direction.y * step, bounds: bounds)
+                : SelectionMath.translate(selection.rect, by: CGPoint(x: direction.x * step, y: direction.y * step),
+                                          within: bounds)
+            self.selection = (rect, selection.screenIndex)
+            return true
+        }
+        let index: Int
+        if case let .drawing(_, _, i) = interaction { index = i } else { index = screenIndex(for: pointer) }
+        let target = SelectionMath.clampPointer(
+            CGPoint(x: pointer.x + direction.x * step, y: pointer.y + direction.y * step),
+            to: frames[index]
+        )
+        PointerWarp.move(to: target)
+        drag(to: target)
+        return false
+    }
+
+    // MARK: Cursor
+
+    /// Crosshair to draw, open hand over the selection, resize arrows over its handles.
+    func cursor(at point: CGPoint, screenIndex: Int) -> NSCursor {
+        switch interaction {
+        case .moving: return .closedHand
+        case .resizing(let handle, _): return Self.cursor(for: handle)
+        case .drawing, .pending: return .crosshair
+        case .idle: break
+        }
+        guard let selection, selection.screenIndex == screenIndex,
+              let hit = SelectionMath.hitTest(point, rect: selection.rect) else { return .crosshair }
+        switch hit {
+        case .inside: return .openHand
+        case .handle(let handle): return Self.cursor(for: handle)
+        }
+    }
+
+    static func cursor(for handle: SelectionMath.Handle) -> NSCursor {
+        let position: NSCursor.FrameResizePosition
+        switch handle {
+        case .topLeft: position = .topLeft
+        case .top: position = .top
+        case .topRight: position = .topRight
+        case .right: position = .right
+        case .bottomRight: position = .bottomRight
+        case .bottom: position = .bottom
+        case .bottomLeft: position = .bottomLeft
+        case .left: position = .left
+        }
+        return NSCursor.frameResize(position: position, directions: .all)
+    }
+}
+
+// MARK: - Session
+
+/// Runs the live, adjustable region picker used before a scrolling capture (and anything else that
+/// needs a rectangle rather than pixels).
+@MainActor
+final class RegionPickerSession: OverlayEventHandler {
+    typealias Result = (rect: CGRect, screen: NSScreen)
+
     private let confirmTitle: String
     private let confirmSymbol: String
-    private let allowFullScreenClick: Bool
     private let screens: [NSScreen]
-    private let frames: [CGRect]
+    private let editor: SelectionEditor
     private let activation = ActivationGuard()
-    private let hint = HintPresenter()
     private let barModel = RegionBarModel()
 
     private var overlays: [(window: OverlayWindow, view: RegionOverlayView)] = []
@@ -175,19 +388,11 @@ final class RegionPickerSession: OverlayEventHandler {
     private var observers: [NSObjectProtocol] = []
     private var becameActive = false
 
-    private var selection: (rect: CGRect, screenIndex: Int)?
-    private var interaction: Interaction = .idle
-    private var drawMove: DrawMove?
-    private var pointer: CGPoint
-    private var modifiers: NSEvent.ModifierFlags = []
-
-    init(confirmTitle: String, confirmSymbol: String, allowFullScreenClick: Bool, screens: [NSScreen]) {
+    init(confirmTitle: String, confirmSymbol: String, screens: [NSScreen]) {
         self.confirmTitle = confirmTitle
         self.confirmSymbol = confirmSymbol
-        self.allowFullScreenClick = allowFullScreenClick
         self.screens = screens
-        self.frames = screens.map(\.frame)
-        self.pointer = NSEvent.mouseLocation
+        self.editor = SelectionEditor(frames: screens.map(\.frame), pointer: NSEvent.mouseLocation)
     }
 
     func run() async -> Result? {
@@ -199,21 +404,25 @@ final class RegionPickerSession: OverlayEventHandler {
 
     // MARK: Presentation
 
+    private var spokenLabel: String { "Select an area to \(confirmTitle.lowercased())" }
+
+    private static let spokenHelp = "Drag to select an area, or press Return. Hold Space while dragging to move it."
+
     private func present() {
         for (i, screen) in screens.enumerated() {
             let window = OverlayWindow(screen: screen)
             window.autorecalculatesKeyViewLoop = true
-            let view = RegionOverlayView(screenIndex: i, screenFrame: frames[i], scale: screen.backingScaleFactor)
+            let view = RegionOverlayView(screenIndex: i, screenFrame: screen.frame, scale: screen.backingScaleFactor)
             view.handler = self
-            view.setAccessibilityLabel("Select an area to \(confirmTitle.lowercased())")
-            view.setAccessibilityHelp(hints().map(\.spoken).joined(separator: ". "))
+            view.setAccessibilityLabel(spokenLabel)
+            view.setAccessibilityHelp(Self.spokenHelp)
             window.contentView = view
             window.initialFirstResponder = view
             overlays.append((window, view))
         }
 
         activation.activateSelf()
-        let active = screenIndex(for: pointer)
+        let active = editor.screenIndex(for: editor.pointer)
         for (i, overlay) in overlays.enumerated() where i != active {
             overlay.window.orderFrontRegardless()
         }
@@ -247,8 +456,7 @@ final class RegionPickerSession: OverlayEventHandler {
         })
 
         render()
-        showHint(on: active)
-        announceForAccessibility(hints().map(\.spoken).joined(separator: ". "))
+        announceForAccessibility(spokenLabel)
     }
 
     private func finish(_ result: Result?) {
@@ -259,7 +467,6 @@ final class RegionPickerSession: OverlayEventHandler {
             NSWorkspace.shared.notificationCenter.removeObserver(token)
         }
         observers.removeAll()
-        hint.tearDown()
         for overlay in overlays {
             overlay.view.handler = nil
             overlay.view.removeBar()
@@ -273,7 +480,7 @@ final class RegionPickerSession: OverlayEventHandler {
     }
 
     private func confirm() {
-        guard let selection, SelectionMath.isCapturable(selection.rect) else { return }
+        guard let selection = editor.selection, SelectionMath.isCapturable(selection.rect) else { return }
         finish((selection.rect.integral, screens[selection.screenIndex]))
     }
 
@@ -281,49 +488,10 @@ final class RegionPickerSession: OverlayEventHandler {
         finish(nil)
     }
 
-    // MARK: Hints
-
-    private func hints() -> [OverlayHint] {
-        var hints: [OverlayHint] = [.drag("Drag to select an area")]
-        if allowFullScreenClick {
-            hints.append(.click("Click for the whole screen"))
-        } else {
-            hints.append(.key("Space", "Hold to move"))
-        }
-        hints.append(.escape)
-        return hints
-    }
-
-    private func showHint(on index: Int) {
-        guard overlays.indices.contains(index) else { return }
-        let screen = screens[index]
-        hint.show(hints(), in: overlays[index].view, bottomInset: screen.visibleFrame.minY - screen.frame.minY + 28)
-    }
-
-    // MARK: Geometry
-
-    private func screenIndex(for p: CGPoint) -> Int {
-        frames.firstIndex { NSMouseInRect(p, $0, false) } ?? 0
-    }
-
-    private func drawingRect(anchor: CGPoint, current: CGPoint, screenIndex: Int) -> CGRect {
-        SelectionMath.selectionRect(anchor: anchor, current: current,
-                                    square: modifiers.contains(.shift), fromCenter: modifiers.contains(.option),
-                                    bounds: frames[screenIndex])
-    }
-
-    /// The selection as currently displayed (including a drag in progress).
-    private func displayedSelection() -> (rect: CGRect, screenIndex: Int, isDrawing: Bool)? {
-        if case let .drawing(anchor, current, index) = interaction {
-            return (drawingRect(anchor: anchor, current: current, screenIndex: index), index, true)
-        }
-        return selection.map { ($0.rect, $0.screenIndex, false) }
-    }
-
     // MARK: Rendering
 
     private func render() {
-        let shown = displayedSelection()
+        let shown = editor.displayed()
         if let shown, !shown.isDrawing, barModel.size != shown.rect.size {
             barModel.size = shown.rect.size
         }
@@ -356,101 +524,42 @@ final class RegionPickerSession: OverlayEventHandler {
     }
 
     private func selectionDidChange(announce: Bool) {
-        hint.hide(animated: true)
         render()
-        if announce, let selection {
-            announceForAccessibility("Selected \(SelectionMath.spokenSize(selection.rect.size)). Press Return to \(confirmTitle.lowercased()), or Escape to cancel.")
+        if announce, let selection = editor.selection {
+            announceForAccessibility("Selected \(SelectionMath.spokenSize(selection.rect.size)). Press Return to \(confirmTitle.lowercased()).")
         }
     }
 
     // MARK: OverlayEventHandler
 
     func overlayMouseDown(_ view: OverlayView, at point: CGPoint, event: NSEvent) {
-        pointer = point
-        modifiers = event.modifierFlags
-        if let selection, selection.screenIndex == view.screenIndex,
-           let hit = SelectionMath.hitTest(point, rect: selection.rect) {
-            switch hit {
-            case .inside:
-                interaction = .moving(start: point, rect: selection.rect)
-                NSCursor.closedHand.set()
-            case .handle(let handle):
-                interaction = .resizing(handle, rect: selection.rect)
-            }
-            return
-        }
-        interaction = .pending(origin: point, screenIndex: view.screenIndex)
+        editor.modifiers = event.modifierFlags
+        editor.mouseDown(at: point, screenIndex: view.screenIndex)
+        updateCursor(at: point, in: view)
     }
 
     func overlayMouseDragged(_ view: OverlayView, at point: CGPoint, event: NSEvent) {
-        pointer = point
-        modifiers = event.modifierFlags
-        dragTo(point)
-    }
-
-    private func dragTo(_ point: CGPoint) {
-        switch interaction {
-        case .idle:
-            return
-        case let .pending(origin, index):
-            guard SelectionMath.exceedsClickThreshold(from: origin, to: point) else { return }
-            interaction = .drawing(anchor: origin, current: point, screenIndex: index)
-            hint.hide(animated: true)
-        case let .drawing(anchor, _, index):
-            if let move = drawMove {
-                let delta = CGPoint(x: point.x - move.pointer.x, y: point.y - move.pointer.y)
-                let moved = SelectionMath.movedDrag(anchor: move.anchor, current: move.current, rect: move.rect,
-                                                    by: delta, within: frames[index])
-                interaction = .drawing(anchor: moved.anchor, current: moved.current, screenIndex: index)
-            } else {
-                interaction = .drawing(anchor: anchor, current: point, screenIndex: index)
-            }
-        case let .moving(start, rect):
-            guard let current = selection else { return }
-            let delta = CGPoint(x: point.x - start.x, y: point.y - start.y)
-            selection = (SelectionMath.translate(rect, by: delta, within: frames[current.screenIndex]), current.screenIndex)
-        case let .resizing(handle, rect):
-            guard let current = selection else { return }
-            selection = (SelectionMath.resize(rect, handle: handle, to: point, bounds: frames[current.screenIndex]), current.screenIndex)
-        }
+        editor.modifiers = event.modifierFlags
+        editor.drag(to: point)
         render()
     }
 
     func overlayMouseUp(_ view: OverlayView, at point: CGPoint, event: NSEvent) {
-        pointer = point
-        modifiers = event.modifierFlags
-        dragTo(point)
-        let finished = interaction
-        interaction = .idle
-        drawMove = nil
-        switch finished {
-        case .idle:
-            break
-        case let .pending(_, index):
-            // A click without dragging.
-            if selection == nil, allowFullScreenClick {
-                finish((frames[index].integral, screens[index]))
-                return
-            }
-        case let .drawing(anchor, current, index):
-            let rect = drawingRect(anchor: anchor, current: current, screenIndex: index)
-            if SelectionMath.isCapturable(rect) {
-                selection = (rect, index)
-                selectionDidChange(announce: true)
-                updateCursor(at: point, in: view)
-                return
-            }
-        case .moving, .resizing:
+        editor.modifiers = event.modifierFlags
+        switch editor.mouseUp(at: point) {
+        case .drew:
+            selectionDidChange(announce: true)
+        case .adjusted:
             selectionDidChange(announce: false)
-            updateCursor(at: point, in: view)
-            return
+        case .click, .nothing:
+            // A click without a drag leaves the selection as it is.
+            render()
         }
-        render()
         updateCursor(at: point, in: view)
     }
 
     func overlayMouseMoved(_ view: OverlayView, at point: CGPoint, event: NSEvent) {
-        pointer = point
+        editor.pointer = point
         updateCursor(at: point, in: view)
     }
 
@@ -463,7 +572,7 @@ final class RegionPickerSession: OverlayEventHandler {
     }
 
     func overlayKeyDown(_ view: OverlayView, event: NSEvent) {
-        modifiers = event.modifierFlags
+        editor.modifiers = event.modifierFlags
         let code = event.keyCode
         if code == KeyCode.escape {
             cancel()
@@ -474,100 +583,47 @@ final class RegionPickerSession: OverlayEventHandler {
             return
         }
         if code == KeyCode.space {
-            if !event.isARepeat, drawMove == nil, case let .drawing(anchor, current, index) = interaction {
-                drawMove = DrawMove(pointer: pointer, anchor: anchor, current: current,
-                                    rect: drawingRect(anchor: anchor, current: current, screenIndex: index))
-            }
+            if !event.isARepeat { editor.beginDrawMove() }
             return
         }
         if code == KeyCode.tab {
             // Move keyboard focus into the control bar (when Full Keyboard Access makes it focusable).
-            if modifiers.contains(.shift) { view.window?.selectPreviousKeyView(nil) } else { view.window?.selectNextKeyView(nil) }
+            if event.modifierFlags.contains(.shift) { view.window?.selectPreviousKeyView(nil) } else { view.window?.selectNextKeyView(nil) }
             return
         }
         if let dir = KeyCode.arrowDirection(code) {
-            let step: CGFloat = modifiers.contains(.shift) ? 10 : 1
-            if let selection, case .idle = interaction {
-                let bounds = frames[selection.screenIndex]
-                let rect = modifiers.contains(.option)
-                    ? SelectionMath.resizeBy(selection.rect, dw: dir.x * step, dh: dir.y * step, bounds: bounds)
-                    : SelectionMath.translate(selection.rect, by: CGPoint(x: dir.x * step, y: dir.y * step), within: bounds)
-                self.selection = (rect, selection.screenIndex)
-                render()
-            } else {
-                nudgePointer(dir, step: step)
-            }
+            let flags = event.modifierFlags
+            editor.nudge(dir, step: flags.contains(.shift) ? 10 : 1, resize: flags.contains(.option))
+            render()
         }
     }
 
     func overlayKeyUp(_ view: OverlayView, event: NSEvent) {
-        if event.keyCode == KeyCode.space { drawMove = nil }
+        if event.keyCode == KeyCode.space { editor.endDrawMove() }
     }
 
     func overlayFlagsChanged(_ view: OverlayView, event: NSEvent) {
-        modifiers = event.modifierFlags
-        if case .drawing = interaction { render() }
+        editor.modifiers = event.modifierFlags
+        if editor.isDrawing { render() }
     }
 
     func overlayCursor(_ view: OverlayView, at point: CGPoint) -> NSCursor {
         if let regionView = view as? RegionOverlayView, regionView.barContains(point) { return .arrow }
-        switch interaction {
-        case .moving: return .closedHand
-        case .resizing(let handle, _): return Self.cursor(for: handle)
-        case .drawing, .pending: return .crosshair
-        case .idle: break
-        }
-        guard let selection, selection.screenIndex == view.screenIndex,
-              let hit = SelectionMath.hitTest(point, rect: selection.rect) else { return .crosshair }
-        switch hit {
-        case .inside: return .openHand
-        case .handle(let handle): return Self.cursor(for: handle)
-        }
-    }
-
-    private static func cursor(for handle: SelectionMath.Handle) -> NSCursor {
-        let position: NSCursor.FrameResizePosition
-        switch handle {
-        case .topLeft: position = .topLeft
-        case .top: position = .top
-        case .topRight: position = .topRight
-        case .right: position = .right
-        case .bottomRight: position = .bottomRight
-        case .bottom: position = .bottom
-        case .bottomLeft: position = .bottomLeft
-        case .left: position = .left
-        }
-        return NSCursor.frameResize(position: position, directions: .all)
+        return editor.cursor(at: point, screenIndex: view.screenIndex)
     }
 
     // MARK: Keyboard operation
 
-    /// Return confirms a selection; with none, it picks the whole screen (when allowed) or starts a
-    /// centred selection that can be adjusted with the arrow keys (Option-arrows resize).
+    /// Return confirms the selection. With none yet, it starts a centred selection on the screen under
+    /// the pointer, which the arrow keys adjust (Option-arrows resize).
     private func confirmWithKeyboard() {
-        if selection != nil {
+        if editor.selection != nil {
             confirm()
             return
         }
-        let index = screenIndex(for: pointer)
-        if allowFullScreenClick {
-            finish((frames[index].integral, screens[index]))
-            return
-        }
-        interaction = .idle
-        selection = (SelectionMath.defaultSelection(in: frames[index]), index)
+        guard editor.isIdle else { return }
+        let index = editor.screenIndex(for: editor.pointer)
+        editor.select(SelectionMath.defaultSelection(in: editor.frames[index]), screenIndex: index)
         selectionDidChange(announce: true)
-    }
-
-    private func nudgePointer(_ direction: CGPoint, step: CGFloat) {
-        let index: Int
-        if case let .drawing(_, _, i) = interaction { index = i } else { index = screenIndex(for: pointer) }
-        let target = SelectionMath.clampPointer(
-            CGPoint(x: pointer.x + direction.x * step, y: pointer.y + direction.y * step),
-            to: frames[index]
-        )
-        PointerWarp.move(to: target)
-        pointer = target
-        dragTo(target)
     }
 }

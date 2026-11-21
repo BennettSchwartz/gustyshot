@@ -107,6 +107,8 @@ final class CaptureCoordinator {
             do {
                 try await ScreenRecorder.shared.start(rect: rect, screen: screen)
             } catch {
+                // The capture toolbar left the camera preview up for this recording.
+                if !ScreenRecorder.shared.isBusy { AppRouter.shared.showCameraPreview(nil) }
                 handle(error)
             }
         case .nothing:
@@ -140,8 +142,7 @@ final class CaptureCoordinator {
         case .captureScrolling:
             guard let selection = await CaptureSelection.selectRegion(
                 confirmTitle: "Start Scrolling Capture",
-                confirmSymbol: "arrow.up.and.down.text.horizontal",
-                allowFullScreenClick: false
+                confirmSymbol: "arrow.up.and.down.text.horizontal"
             ) else { return .nothing }
             let capture = await ScrollingCapture.run(
                 rect: selection.rect,
@@ -156,12 +157,15 @@ final class CaptureCoordinator {
             return .capture(try await ScreenCapture.captureScreen(screen, kind: .timer))
 
         case .recordScreen:
-            guard let selection = await CaptureSelection.selectRegion(
-                confirmTitle: "Record",
-                confirmSymbol: "record.circle",
-                allowFullScreenClick: true
-            ) else { return .nothing }
-            return .recordingRegion(selection.rect, selection.screen)
+            // The capture toolbar: screenshots as well as recordings, opening in a record mode.
+            switch await CaptureSelection.runCaptureToolbar() {
+            case .capture(let capture)?:
+                return .capture(capture)
+            case let .record(rect, screen)?:
+                return .recordingRegion(rect, screen)
+            case nil:
+                return .nothing
+            }
 
         case .pinFromClipboard, .openHistory:
             return .nothing   // handled synchronously in `perform`

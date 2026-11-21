@@ -1,7 +1,8 @@
 import AppKit
 import GustyCore
 
-/// Interactive pickers: the frozen-screen area/window picker and the live region picker.
+/// Interactive pickers: the frozen-screen area/window picker, the live region picker and the capture
+/// toolbar.
 @MainActor
 public enum CaptureSelection {
     public enum Mode {
@@ -101,12 +102,11 @@ public enum CaptureSelection {
         return false
     }
 
-    /// Live, adjustable region picker with a confirm bar (e.g. "Record"). A click without dragging
-    /// selects the whole screen when `allowFullScreenClick`. Returns nil when cancelled.
+    /// Live, adjustable region picker with a confirm bar (e.g. "Start Scrolling Capture"). Returns nil
+    /// when cancelled. A click without dragging never selects anything.
     ///
     /// The returned rect is in AppKit global coordinates (whole points) on the returned screen.
-    public static func selectRegion(confirmTitle: String, confirmSymbol: String,
-                                    allowFullScreenClick: Bool) async -> (rect: CGRect, screen: NSScreen)? {
+    public static func selectRegion(confirmTitle: String, confirmSymbol: String) async -> (rect: CGRect, screen: NSScreen)? {
         guard !isPresenting else { return nil }
         isPresenting = true
         defer { isPresenting = false }
@@ -116,13 +116,97 @@ public enum CaptureSelection {
             Toast.showError(GustyError.noDisplay)
             return nil
         }
-        let session = RegionPickerSession(
-            confirmTitle: confirmTitle,
-            confirmSymbol: confirmSymbol,
-            allowFullScreenClick: allowFullScreenClick,
-            screens: screens
-        )
+        let session = RegionPickerSession(confirmTitle: confirmTitle, confirmSymbol: confirmSymbol, screens: screens)
         guard let result = await session.run() else { return nil }
         return (result.rect, result.screen)
+    }
+
+    /// The capture toolbar over the live screen: choose an area, window or screen screenshot, or an
+    /// area or screen recording. Returns nil when cancelled (Esc, Close, switching apps, a cancelled
+    /// countdown) or when the capture failed (failures are reported here, as for `capture(mode:)`).
+    ///
+    /// A `.record` outcome leaves the camera preview showing (when the camera is on) for the recorder
+    /// to take over; every other outcome hides it.
+    public static func runCaptureToolbar() async -> CaptureToolbarOutcome? {
+        guard !isPresenting else { return nil }
+        isPresenting = true
+        defer { isPresenting = false }
+
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else {
+            Toast.showError(GustyError.noDisplay)
+            return nil
+        }
+        let session = CaptureToolbarSession(screens: screens)
+        guard case let .confirmed(action, timer) = await session.run() else {
+            session.restoreFocus()
+            return nil
+        }
+        let screen = screens[action.screenIndex]
+        // As in `capture(mode:)`: focus goes back to the app the user was in, except when the capture
+        // opens the editor.
+        let keepsFocus = Prefs.afterCaptureOpenEditor
+
+        switch action {
+        case let .record(rect, _):
+            session.restoreFocus()
+            guard await Countdown.run(seconds: timer, on: screen) else {
+                AppRouter.shared.showCameraPreview(nil)
+                return nil
+            }
+            return .record(rect: rect, screen: screen)
+
+        case let .captureArea(rect, _):
+            if !keepsFocus { await session.restoreFocusBeforeLiveCapture() }
+            guard await Countdown.run(seconds: timer, on: screen) else {
+                session.restoreFocus()
+                return nil
+            }
+            do {
+                let capture = try await ScreenCapture.captureRect(rect, kind: .area)
+                Prefs.lastCaptureRect = rect
+                return .capture(capture)
+            } catch {
+                reportToolbarFailure(error, session: session)
+                return nil
+            }
+
+        case .captureScreen:
+            if !keepsFocus { await session.restoreFocusBeforeLiveCapture() }
+            guard await Countdown.run(seconds: timer, on: screen) else {
+                session.restoreFocus()
+                return nil
+            }
+            do {
+                return .capture(try await ScreenCapture.captureScreen(screen))
+            } catch {
+                reportToolbarFailure(error, session: session)
+                return nil
+            }
+
+        case let .captureWindow(candidate, _):
+            // The window is captured live, so its app gets focus back (and redraws as active) first.
+            if !keepsFocus { await session.restoreFocus(beforeCapturing: candidate) }
+            guard await Countdown.run(seconds: timer, on: screen) else {
+                session.restoreFocus()
+                return nil
+            }
+            do {
+                var capture = try await ScreenCapture.captureWindow(candidate.windowID)
+                if capture.appName?.isEmpty ?? true, !candidate.ownerName.isEmpty {
+                    capture.appName = candidate.ownerName
+                }
+                return .capture(capture)
+            } catch {
+                reportToolbarFailure(error, session: session)
+                return nil
+            }
+        }
+    }
+
+    private static func reportToolbarFailure(_ error: Error, session: CaptureToolbarSession) {
+        // A permission error opens onboarding, which needs GustyShot to stay in front.
+        if !isPermissionError(error) { session.restoreFocus() }
+        report(error)
     }
 }

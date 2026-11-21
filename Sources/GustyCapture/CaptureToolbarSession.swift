@@ -1,0 +1,670 @@
+import AppKit
+import GustyCore
+
+// MARK: - View
+
+/// What one screen of the capture toolbar's overlay shows. Views diff against the previous state.
+struct CaptureToolbarOverlayState: Equatable {
+    /// View-local area selection (area modes).
+    var selection: CGRect?
+    /// Dim the whole screen (it isn't the one being captured or recorded).
+    var dimAll = false
+    var handles = false
+    var sizeBadge = false
+    /// View-local frame of the highlighted window (window mode).
+    var highlight: CGRect?
+    /// Name on the highlighted window, and the app whose icon it shows.
+    var windowBadge: String?
+    var windowBadgePID: pid_t?
+    /// Outline the whole screen (screen modes).
+    var outline = false
+}
+
+/// One screen of the capture toolbar's overlay. The live screen shows through; the toolbar itself is
+/// added by the session to the screen it is on.
+final class CaptureToolbarOverlayView: OverlayView {
+    private let chrome = SelectionChrome()
+    private let outline = CAShapeLayer()
+    private let sizeBadge = GlassCapsuleLabel()
+    private let windowBadge = GlassCapsuleLabel(font: .systemFont(ofSize: 13, weight: .semibold), height: 28)
+    private var state = CaptureToolbarOverlayState()
+    private var iconCache: [pid_t: NSImage] = [:]
+
+    init(screenIndex: Int, screenFrame: CGRect, scale: CGFloat) {
+        super.init(screenIndex: screenIndex, screenFrame: screenFrame)
+        guard let root = canvas.layer else { return }
+        // Nearly transparent fill so every pixel of the overlay receives the mouse.
+        root.backgroundColor = NSColor.black.withAlphaComponent(0.003).cgColor
+        chrome.install(in: root, bounds: bounds, scale: scale)
+
+        let lineWidth: CGFloat = 3
+        outline.actions = OverlayView.noActions
+        outline.frame = bounds
+        outline.contentsScale = max(scale, 1)
+        outline.fillColor = nil
+        outline.lineWidth = lineWidth
+        outline.path = CGPath(rect: bounds.insetBy(dx: lineWidth / 2, dy: lineWidth / 2), transform: nil)
+        outline.isHidden = true
+        root.addSublayer(outline)
+        refreshOutlineColor()
+
+        addSubview(windowBadge)
+        addSubview(sizeBadge)
+    }
+
+    func apply(_ new: CaptureToolbarOverlayState) {
+        guard new != state else { return }
+        let old = state
+        state = new
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        chrome.setSelection(new.selection, dimAll: new.dimAll, showHandles: new.handles)
+        outline.isHidden = !new.outline
+
+        if new.sizeBadge, let r = new.selection {
+            sizeBadge.set(text: SelectionMath.sizeLabel(r.size))
+            sizeBadge.setFrameOrigin(SelectionMath.hudOrigin(size: sizeBadge.frame.size, near: r, in: bounds,
+                                                             gap: 8, alignment: .leading))
+            sizeBadge.isHidden = false
+        } else {
+            sizeBadge.isHidden = true
+        }
+
+        if new.highlight != old.highlight || new.windowBadge != old.windowBadge || new.windowBadgePID != old.windowBadgePID {
+            chrome.setHighlight(new.highlight)
+            if let text = new.windowBadge, let r = new.highlight {
+                windowBadge.set(text: text, icon: icon(for: new.windowBadgePID))
+                windowBadge.setFrameOrigin(CaptureToolbarLayout.windowBadgeOrigin(size: windowBadge.frame.size,
+                                                                                  window: r, in: bounds))
+                windowBadge.isHidden = false
+            } else {
+                windowBadge.isHidden = true
+            }
+        }
+    }
+
+    func refreshColors() {
+        chrome.refreshColors()
+        refreshOutlineColor()
+    }
+
+    private func refreshOutlineColor() {
+        let alpha: CGFloat = OverlayStyle.increasedContrast ? 1 : 0.8
+        outline.strokeColor = NSColor.controlAccentColor.withAlphaComponent(alpha).cgColor
+    }
+
+    private func icon(for pid: pid_t?) -> NSImage? {
+        guard let pid else { return nil }
+        if let cached = iconCache[pid] { return cached }
+        let icon = NSRunningApplication(processIdentifier: pid)?.icon
+        if let icon { iconCache[pid] = icon }
+        return icon
+    }
+
+    /// The session sets the cursor itself as the pointer moves.
+    override func resetCursorRects() {}
+}
+
+// MARK: - Session
+
+/// Runs the capture toolbar: a live overlay on every screen with a Liquid Glass toolbar for choosing
+/// between an area, window or screen screenshot and an area or screen recording.
+@MainActor
+final class CaptureToolbarSession: OverlayEventHandler {
+    enum Result {
+        case cancelled
+        /// `timer`: seconds of countdown to run before acting (0 for none).
+        case confirmed(CaptureToolbarAction, timer: Int)
+    }
+
+    private let screens: [NSScreen]
+    private let frames: [CGRect]
+    private let memory: CaptureToolbarMemory
+    private let model: CaptureToolbarModel
+    private let editor: SelectionEditor
+    private let activation = ActivationGuard()
+    /// The app that was frontmost before the toolbar opened (focus goes back to it).
+    private let previousApp: pid_t?
+
+    private var overlays: [(window: OverlayWindow, view: CaptureToolbarOverlayView)] = []
+    private var toolbar: CaptureToolbarHostingView?
+    /// The screen the toolbar is on, which is also the one the screen modes capture or record.
+    private var target: Int
+    private var continuation: CheckedContinuation<Result, Never>?
+    private var observers: [NSObjectProtocol] = []
+    private var becameActive = false
+
+    /// Front-to-back windows, snapshotted on entering window mode.
+    private var windows: [WindowCandidate] = []
+    private var hovered: WindowCandidate?
+    private var windowClickPending = false
+    /// The mouse went down on the toolbar: the drag and release that follow belong to it.
+    private var pressOnToolbar = false
+    /// The area was drawn, moved or resized during this session.
+    private var areaChanged = false
+    private var cameraShown = false
+
+    init(screens: [NSScreen], memory: CaptureToolbarMemory = CaptureToolbarMemory()) {
+        self.screens = screens
+        self.frames = screens.map(\.frame)
+        self.memory = memory
+        let pointer = NSEvent.mouseLocation
+        editor = SelectionEditor(frames: frames, pointer: pointer)
+        let mode = memory.recordMode
+        model = CaptureToolbarModel(mode: mode, memory: memory)
+        // The toolbar starts on the screen under the pointer; the area may be on another screen.
+        target = CaptureToolbarLogic.screenIndex(containing: pointer, in: frames)
+        if let initial = CaptureToolbarLogic.initialArea(remembered: memory.area, screenFrames: frames, pointer: pointer) {
+            editor.select(initial.rect, screenIndex: initial.screenIndex)
+        }
+        let front = NSWorkspace.shared.frontmostApplication
+        previousApp = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front?.processIdentifier
+    }
+
+    func run() async -> Result {
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            present()
+        }
+    }
+
+    // MARK: Presentation
+
+    private func present() {
+        for (i, screen) in screens.enumerated() {
+            let window = OverlayWindow(screen: screen)
+            window.autorecalculatesKeyViewLoop = true
+            let view = CaptureToolbarOverlayView(screenIndex: i, screenFrame: frames[i], scale: screen.backingScaleFactor)
+            view.handler = self
+            window.contentView = view
+            window.initialFirstResponder = view
+            overlays.append((window, view))
+        }
+
+        model.onClose = { [weak self] in self?.cancel() }
+        model.onConfirm = { [weak self] in self?.confirm() }
+        model.onSelectMode = { [weak self] mode in self?.select(mode) }
+        model.onCameraChange = { [weak self] isOn in self?.setCamera(isOn) }
+        let toolbar = CaptureToolbarHostingView(rootView: CaptureToolbarView(model: model))
+        toolbar.sizingOptions = [.intrinsicContentSize]
+        toolbar.onSizeChange = { [weak self] in self?.schedulePlacement() }
+        self.toolbar = toolbar
+
+        enterMode()
+        placeToolbar()
+
+        activation.activateSelf()
+        for (i, overlay) in overlays.enumerated() where i != target {
+            overlay.window.orderFrontRegardless()
+        }
+        if overlays.indices.contains(target) {
+            overlays[target].window.makeKeyAndOrderFront(nil)
+            overlays[target].window.makeFirstResponder(overlays[target].view)
+        }
+        let pointer = editor.pointer
+        let pointerScreen = CaptureToolbarLogic.screenIndex(containing: pointer, in: frames)
+        if overlays.indices.contains(pointerScreen) {
+            overlayCursor(overlays[pointerScreen].view, at: pointer).set()
+        }
+
+        observe()
+        render()
+        announceForAccessibility(spokenStatus())
+    }
+
+    private func observe() {
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.finish(.cancelled) }
+        })
+        observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.becameActive = true }
+        })
+        observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            // The user switched apps (e.g. ⌘-Tab): Return and Esc would now go to that app while the
+            // overlay still covers every screen, so cancel and leave focus where they put it.
+            MainActor.assumeIsolated {
+                guard let self, self.becameActive else { return }
+                self.activation.forgo()
+                self.finish(.cancelled)
+            }
+        })
+        if NSApp.isActive { becameActive = true }
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.overlays.forEach { $0.view.refreshColors() } }
+        })
+    }
+
+    private func finish(_ result: Result) {
+        guard let continuation else { return }
+        self.continuation = nil
+        for token in observers {
+            NotificationCenter.default.removeObserver(token)
+            NSWorkspace.shared.notificationCenter.removeObserver(token)
+        }
+        observers.removeAll()
+
+        // A recording takes the camera preview over; everything else ends it.
+        var recording = false
+        if case let .confirmed(action, _) = result, case .record = action { recording = true }
+        if !recording { hideCameraPreview(force: true) }
+
+        toolbar?.onSizeChange = nil
+        toolbar?.removeFromSuperview()
+        toolbar = nil
+        model.onClose = {}
+        model.onConfirm = {}
+        model.onSelectMode = { _ in }
+        model.onCameraChange = { _ in }
+        for overlay in overlays {
+            overlay.view.handler = nil
+            overlay.window.orderOut(nil)
+            overlay.window.close()
+        }
+        overlays.removeAll()
+        NSCursor.arrow.set()
+        // GustyShot stays active for now: `CaptureSelection` hands focus back once it knows whether the
+        // capture opens the editor (which needs GustyShot to stay in front).
+        continuation.resume(returning: result)
+    }
+
+    private func confirm() {
+        if model.mode.usesArea, !editor.isIdle { return }
+        guard let action = CaptureToolbarLogic.action(mode: model.mode, selection: editor.selection, target: target,
+                                                      screenFrames: frames, hovered: hovered) else { return }
+        if areaChanged || model.mode.usesArea, let selection = editor.selection {
+            memory.area = selection.rect
+        }
+        if model.mode.isRecording { memory.recordMode = model.mode }
+        finish(.confirmed(action, timer: model.timer.seconds))
+    }
+
+    private func cancel() {
+        finish(.cancelled)
+    }
+
+    // MARK: Focus
+
+    /// Gives keyboard focus back to the app that was frontmost before the toolbar (once).
+    func restoreFocus() {
+        activation.restore()
+    }
+
+    /// `restoreFocus()`, then waits until that app has redrawn as active, so a live capture of the
+    /// screen shows it the way the user saw it.
+    func restoreFocusBeforeLiveCapture() async {
+        await activation.restore(awaitingRedrawOf: previousApp ?? 0)
+    }
+
+    /// `restoreFocus()`, waiting until `window`'s app has redrawn as active when focus goes back to it,
+    /// so a live capture of the window doesn't show it inactive.
+    func restoreFocus(beforeCapturing window: WindowCandidate) async {
+        await activation.restore(awaitingRedrawOf: window.ownerPID)
+    }
+
+    // MARK: Modes
+
+    private func select(_ mode: CaptureToolbarMode) {
+        guard mode != model.mode, continuation != nil else { return }
+        model.mode = mode
+        enterMode()
+        render()
+        // The record modes add controls: keep the toolbar centred.
+        schedulePlacement()
+        announceForAccessibility(spokenStatus())
+    }
+
+    /// Sets up the current mode: the window list for window mode, and the camera preview. The toolbar
+    /// stays where it is.
+    private func enterMode() {
+        windowClickPending = false
+        hovered = nil
+        if model.mode == .captureWindow {
+            windows = WindowList.snapshot()
+            updateHover(at: editor.pointer)
+        } else {
+            windows = []
+        }
+        updateCameraPreview()
+        refreshState()
+    }
+
+    /// Makes `index` the screen the toolbar is on (and the one the screen modes act on).
+    private func setTarget(_ index: Int) {
+        guard frames.indices.contains(index), index != target else { return }
+        moveToolbar(to: index)
+        updateCameraPreview()
+        refreshState()
+        render()
+        if model.mode.usesScreen {
+            announceForAccessibility(screens[index].localizedName)
+        }
+    }
+
+    private func moveToolbar(to index: Int) {
+        guard frames.indices.contains(index), index != target else { return }
+        target = index
+        placeToolbar()
+        overlays[index].window.makeKey()
+        overlays[index].window.makeFirstResponder(overlays[index].view)
+    }
+
+    private func placeToolbar() {
+        guard let toolbar, overlays.indices.contains(target) else { return }
+        let view = overlays[target].view
+        if toolbar.superview !== view {
+            toolbar.removeFromSuperview()
+            view.addSubview(toolbar)
+        }
+        let frame = CaptureToolbarLayout.toolbarFrame(size: toolbar.fittingSize, screenFrame: frames[target],
+                                                      visibleFrame: screens[target].visibleFrame)
+        let local = view.local(frame)
+        if toolbar.frame != local { toolbar.frame = local }
+    }
+
+    /// Re-centres the toolbar after the current layout pass (its new size isn't known while SwiftUI is
+    /// mid-update).
+    private func schedulePlacement() {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.placeToolbar() }
+        }
+    }
+
+    private func toolbarContains(_ point: CGPoint) -> Bool {
+        guard let toolbar, let view = toolbar.superview as? OverlayView else { return false }
+        return toolbar.frame.contains(view.local(point))
+    }
+
+    // MARK: Camera
+
+    private func setCamera(_ isOn: Bool) {
+        if isOn {
+            Prefs.recordCamera = true
+            model.camera = true
+            updateCameraPreview()
+        } else {
+            hideCameraPreview(force: true)
+            Prefs.recordCamera = false
+            model.camera = false
+        }
+    }
+
+    /// Shows the camera preview inside what would be recorded, or hides it outside the record modes.
+    private func updateCameraPreview() {
+        guard model.camera,
+              let area = CaptureToolbarLogic.recordingArea(mode: model.mode, selection: editor.selection,
+                                                           target: target, screenFrames: frames) else {
+            hideCameraPreview(force: false)
+            return
+        }
+        AppRouter.shared.showCameraPreview(area)
+        cameraShown = true
+    }
+
+    private func hideCameraPreview(force: Bool) {
+        guard cameraShown || force else { return }
+        cameraShown = false
+        AppRouter.shared.showCameraPreview(nil)
+    }
+
+    // MARK: State
+
+    private func currentAction() -> CaptureToolbarAction? {
+        CaptureToolbarLogic.action(mode: model.mode, selection: editor.selection, target: target,
+                                   screenFrames: frames, hovered: hovered)
+    }
+
+    /// The primary button's state and what VoiceOver says about the overlay.
+    private func refreshState() {
+        let canConfirm = currentAction() != nil
+        if model.canConfirm != canConfirm { model.canConfirm = canConfirm }
+        let label = model.mode.title
+        let value = spokenValue()
+        let help = spokenHelp()
+        for overlay in overlays {
+            overlay.view.setAccessibilityLabel(label)
+            overlay.view.setAccessibilityValue(value)
+            overlay.view.setAccessibilityHelp(help)
+        }
+    }
+
+    private func spokenValue() -> String? {
+        switch model.mode {
+        case .captureArea, .recordArea:
+            return editor.selection.map { SelectionMath.spokenSize($0.rect.size) }
+        case .captureWindow:
+            return hovered.map(WindowListFilter.spokenDescription(for:))
+        case .captureScreen, .recordScreen:
+            return screens.indices.contains(target) ? screens[target].localizedName : nil
+        }
+    }
+
+    private func spokenHelp() -> String {
+        switch model.mode {
+        case .captureArea, .recordArea: "Drag to select an area. Arrow keys move it, Option-arrow keys resize it."
+        case .captureWindow: "Click a window to capture it. Arrow keys choose a window."
+        case .captureScreen, .recordScreen: "Click a screen to choose it."
+        }
+    }
+
+    private func spokenStatus() -> String {
+        guard let value = spokenValue() else { return model.mode.title }
+        return "\(model.mode.title), \(value)"
+    }
+
+    // MARK: Rendering
+
+    private func render() {
+        let mode = model.mode
+        let shown = mode.usesArea ? editor.displayed() : nil
+        let badgeScreen = hovered.flatMap { CaptureToolbarLogic.screenIndex(mostlyShowing: $0.frame, in: frames) }
+        for (i, overlay) in overlays.enumerated() {
+            let view = overlay.view
+            var state = CaptureToolbarOverlayState()
+            if let shown {
+                if shown.screenIndex == i {
+                    state.selection = view.local(shown.rect)
+                    state.handles = !shown.isDrawing
+                    state.sizeBadge = shown.isDrawing || editor.isResizing
+                } else {
+                    state.dimAll = true
+                }
+            } else if mode.usesScreen {
+                state.outline = i == target
+                state.dimAll = i != target
+            } else if mode == .captureWindow, let w = hovered, w.frame.intersects(frames[i]) {
+                state.highlight = view.local(w.frame)
+                if i == badgeScreen {
+                    state.windowBadge = WindowListFilter.badgeText(for: w)
+                    state.windowBadgePID = w.ownerPID
+                }
+            }
+            view.apply(state)
+        }
+    }
+
+    /// The area was drawn, moved, resized or nudged. An area drawn on another screen takes the toolbar
+    /// with it.
+    private func areaDidChange(announce: Bool) {
+        areaChanged = true
+        if let selection = editor.selection { moveToolbar(to: selection.screenIndex) }
+        updateCameraPreview()
+        refreshState()
+        render()
+        if announce, let selection = editor.selection {
+            announceForAccessibility("Selected \(SelectionMath.spokenSize(selection.rect.size))")
+        }
+    }
+
+    // MARK: Window mode
+
+    private func updateHover(at point: CGPoint) {
+        guard model.mode == .captureWindow else { return }
+        // Over the toolbar the highlight stays where it was, so the primary button can capture it.
+        if toolbarContains(point) { return }
+        let window = WindowListFilter.window(at: point, in: windows)
+        guard window?.windowID != hovered?.windowID else { return }
+        hovered = window
+        refreshState()
+    }
+
+    /// Arrow keys in window mode: the next (or previous) visible window, front to back.
+    private func selectNextWindow(backward: Bool) {
+        let stops = WindowListFilter.tabStops(in: windows, screens: frames)
+        let current = hovered.flatMap { h in stops.firstIndex { $0.window.windowID == h.windowID } }
+        guard let next = WindowListFilter.nextTabIndex(from: current, count: stops.count, backward: backward) else {
+            NSSound.beep()
+            return
+        }
+        let stop = stops[next]
+        PointerWarp.move(to: stop.point)
+        editor.pointer = stop.point
+        hovered = stop.window
+        refreshState()
+        render()
+        announceForAccessibility(WindowListFilter.spokenDescription(for: stop.window))
+    }
+
+    // MARK: OverlayEventHandler
+
+    func overlayMouseDown(_ view: OverlayView, at point: CGPoint, event: NSEvent) {
+        editor.pointer = point
+        pressOnToolbar = toolbarContains(point)
+        guard !pressOnToolbar else { return }
+        switch model.mode {
+        case .captureArea, .recordArea:
+            editor.modifiers = event.modifierFlags
+            editor.mouseDown(at: point, screenIndex: view.screenIndex)
+            overlayCursor(view, at: point).set()
+        case .captureWindow:
+            windowClickPending = true
+            updateHover(at: point)
+            render()
+        case .captureScreen, .recordScreen:
+            setTarget(view.screenIndex)
+        }
+    }
+
+    func overlayMouseDragged(_ view: OverlayView, at point: CGPoint, event: NSEvent) {
+        guard !pressOnToolbar else { return }
+        switch model.mode {
+        case .captureArea, .recordArea:
+            editor.modifiers = event.modifierFlags
+            editor.drag(to: point)
+            render()
+        case .captureWindow:
+            editor.pointer = point
+            updateHover(at: point)
+            render()
+        case .captureScreen, .recordScreen:
+            editor.pointer = point
+        }
+    }
+
+    func overlayMouseUp(_ view: OverlayView, at point: CGPoint, event: NSEvent) {
+        if pressOnToolbar {
+            pressOnToolbar = false
+            return
+        }
+        switch model.mode {
+        case .captureArea, .recordArea:
+            editor.modifiers = event.modifierFlags
+            switch editor.mouseUp(at: point) {
+            case .drew:
+                areaDidChange(announce: true)
+            case .adjusted:
+                areaDidChange(announce: false)
+            case .click, .nothing:
+                // A click without a drag never starts anything.
+                render()
+            }
+            overlayCursor(view, at: point).set()
+        case .captureWindow:
+            editor.pointer = point
+            guard windowClickPending else { return }
+            windowClickPending = false
+            updateHover(at: point)
+            // Clicking a window is this mode's explicit action.
+            if hovered != nil, !toolbarContains(point) { confirm() }
+        case .captureScreen, .recordScreen:
+            editor.pointer = point
+        }
+    }
+
+    func overlayMouseMoved(_ view: OverlayView, at point: CGPoint, event: NSEvent) {
+        editor.pointer = point
+        if model.mode == .captureWindow {
+            updateHover(at: point)
+            render()
+        }
+        overlayCursor(view, at: point).set()
+    }
+
+    func overlayCancel(_ view: OverlayView) {
+        cancel()
+    }
+
+    func overlayKeyDown(_ view: OverlayView, event: NSEvent) {
+        let code = event.keyCode
+        let flags = event.modifierFlags
+        if code == KeyCode.escape {
+            cancel()
+            return
+        }
+        if KeyCode.isConfirm(code) {
+            confirm()
+            return
+        }
+        if code == KeyCode.tab {
+            // Into the toolbar, when Full Keyboard Access makes its controls focusable.
+            if flags.contains(.shift) { view.window?.selectPreviousKeyView(nil) } else { view.window?.selectNextKeyView(nil) }
+            return
+        }
+        if code == KeyCode.space {
+            if model.mode.usesArea, !event.isARepeat { editor.beginDrawMove() }
+            return
+        }
+        guard let direction = KeyCode.arrowDirection(code) else { return }
+        let backward = direction.x < 0 || direction.y > 0
+        switch model.mode {
+        case .captureArea, .recordArea:
+            editor.modifiers = flags
+            let step: CGFloat = flags.contains(.shift) ? 10 : 1
+            if editor.nudge(direction, step: step, resize: flags.contains(.option)) {
+                areaDidChange(announce: false)
+            } else {
+                render()
+            }
+        case .captureWindow:
+            selectNextWindow(backward: backward)
+        case .captureScreen, .recordScreen:
+            guard frames.count > 1 else { return }
+            setTarget(CaptureToolbarLogic.nextScreen(after: target, count: frames.count, backward: backward))
+        }
+    }
+
+    func overlayKeyUp(_ view: OverlayView, event: NSEvent) {
+        if event.keyCode == KeyCode.space { editor.endDrawMove() }
+    }
+
+    func overlayFlagsChanged(_ view: OverlayView, event: NSEvent) {
+        editor.modifiers = event.modifierFlags
+        if model.mode.usesArea, editor.isDrawing { render() }
+    }
+
+    func overlayCursor(_ view: OverlayView, at point: CGPoint) -> NSCursor {
+        if toolbarContains(point) { return .arrow }
+        switch model.mode {
+        case .captureArea, .recordArea:
+            return editor.cursor(at: point, screenIndex: view.screenIndex)
+        case .captureWindow:
+            return .arrow
+        case .captureScreen, .recordScreen:
+            return view.screenIndex == target ? .arrow : .pointingHand
+        }
+    }
+}
